@@ -29,9 +29,9 @@
 //
 //	err = nacos.LoadAndMerge(client, cfg.Nacos, &cfg)
 //
-// 监听配置变更：
+// 监听配置变更（ctx 取消即收尾注销监听，registry#251）：
 //
-//	nacos.Listen(client, cfg.Nacos, &cfg, func(newCfg *AppConfig) {
+//	nacos.ListenCtx(ctx, client, cfg.Nacos, &cfg, func(newCfg *AppConfig) {
 //	    // 配置变更回调
 //	})
 //

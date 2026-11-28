@@ -52,25 +52,15 @@ func LoadAndMerge[T any](client config_client.IConfigClient, cfg Bootstrap, loca
 	return nil
 }
 
-// configEvent 是 Listen 事件队列的载荷（SDK 推送四元组原样排队）。
+// configEvent 是 ListenCtx 事件队列的载荷（SDK 推送四元组原样排队）。
 type configEvent struct {
 	namespace, group, dataId, data string
 }
 
-// listenEventQueueDepth 是单次 Listen 的事件队列深度：吸收瞬时连更抖动。
+// listenEventQueueDepth 是单次 ListenCtx 的事件队列深度：吸收瞬时连更抖动。
 // 持续积压说明消费方 onChange 阻塞——入队采用阻塞发送把背压回传 SDK 派发
 // goroutine，不丢事件（丢失配置变更会让旧配置无限期生效）。
 const listenEventQueueDepth = 128
-
-// Listen 监听 Nacos 配置变更，当配置发生变化时自动重新合并并回调 onChange。
-//
-// Deprecated: 使用 [ListenCtx]。本入口以 context.Background 注册，监听与
-// 进程同生命周期——没有停止出口：dispatcher goroutine、configbridge 订阅与
-// SDK 监听都会驻留到进程结束（registry#251）。需要可停止的生命周期时改传
-// ctx，以其取消作为收尾信号。
-func Listen[T any](client config_client.IConfigClient, cfg Bootstrap, current *T, onChange func(*T)) error {
-	return ListenCtx(context.Background(), client, cfg, current, onChange)
-}
 
 // ListenCtx 监听 Nacos 配置变更，当配置发生变化时自动重新合并并回调 onChange。
 //
@@ -138,7 +128,7 @@ func ListenCtx[T any](ctx context.Context, client config_client.IConfigClient, c
 	// #251：句柄必须保留——ctx 取消时按句柄精确摘除本订阅（最后一个订阅者
 	// 离开才触发 SDK CancelListenConfig）。此前句柄丢弃且成功路径 stop 永不
 	// 关闭：dispatcher goroutine、桥订阅与 SDK 监听全部进程级泄漏，动态
-	// Listen 每次泄漏一套，旧 onChange 继续写回运行态。
+	// 注册每次泄漏一套，旧 onChange 继续写回运行态。
 	bridge := configbridge.For(client, bridgeHooks(client))
 	id, err := bridge.Subscribe(
 		cfg.DataId, cfg.GroupOrDefault(),
@@ -168,8 +158,8 @@ func ListenCtx[T any](ctx context.Context, client config_client.IConfigClient, c
 	}
 
 	// ctx 不可取消（Background/TODO 的 Done() 为 nil）时不启动收尾 goroutine：
-	// 它只会永久阻塞在 nil channel 上，给 Deprecated 的 [Listen] 兼容路径
-	// 平白多泄漏一个 goroutine。可取消 ctx 才需要收尾（#251）。
+	// 它只会永久阻塞在 nil channel 上，给调用方平白多泄漏一个 goroutine。
+	// 可取消 ctx 才需要收尾（#251）。
 	if ctxDone := ctx.Done(); ctxDone != nil {
 		async.GoSafe(func() {
 			// defer 顺序：close(stop) 最后执行——即使 Unsubscribe 或 SDK
@@ -190,7 +180,7 @@ func ListenCtx[T any](ctx context.Context, client config_client.IConfigClient, c
 	return nil
 }
 
-// applyHotUpdate 处理单个配置变更事件（仅在 Listen 的 dispatcher goroutine
+// applyHotUpdate 处理单个配置变更事件（仅在 ListenCtx 的 dispatcher goroutine
 // 内执行，读-改-写天然串行，#146）：克隆基线 → 合并远端 → 入库 → 回调。
 func applyHotUpdate[T any](latest *atomic.Pointer[T], cfg Bootstrap, onChange func(*T), ev configEvent) {
 	// #96：消费方回调质量不可控，panic 不得打死 dispatcher goroutine（后果：

@@ -57,7 +57,7 @@ type hotCfg struct {
 // 被就地隔离——SDK config 侧在独立 goroutine 上裸调 OnChange
 // （config_client.go 全程无 recover），回调 panic 会打死宿主进程。
 // 若未隔离，本测试 goroutine 直接炸穿、测试失败。
-func TestListen_OnChangePanicIsolated(t *testing.T) {
+func TestListenCtx_OnChangePanicIsolated(t *testing.T) {
 	var fired func(namespace, group, dataId, data string)
 	stub := &stubConfigClient{
 		listenConfigFunc: func(p vo.ConfigParam) error {
@@ -65,10 +65,10 @@ func TestListen_OnChangePanicIsolated(t *testing.T) {
 			return nil
 		},
 	}
-	err := Listen(stub, Bootstrap{DataId: "app.yaml", Group: "G"}, &hotCfg{N: 1},
+	err := ListenCtx(context.Background(), stub, Bootstrap{DataId: "app.yaml", Group: "G"}, &hotCfg{N: 1},
 		func(*hotCfg) { panic("consumer callback exploded") })
 	if err != nil {
-		t.Fatalf("Listen: %v", err)
+		t.Fatalf("ListenCtx: %v", err)
 	}
 	if fired == nil {
 		t.Fatal("ListenConfig was not registered")
@@ -293,7 +293,7 @@ type twoFieldCfg struct {
 // current 克隆基线，调用方按契约整体替换自身指针后，第二次变更从 bootstrap
 // 快照起算，第一次的远端覆盖被静默回滚（改 A、改 B 依次进行 ⇒ A 被回退成
 // a0，远端配置「看起来生效了」又「莫名失效了」）。
-func TestListen_HotUpdateAccumulatesAcrossChanges(t *testing.T) {
+func TestListenCtx_HotUpdateAccumulatesAcrossChanges(t *testing.T) {
 	var fired func(namespace, group, dataId, data string)
 	stub := &stubConfigClient{
 		listenConfigFunc: func(p vo.ConfigParam) error {
@@ -305,14 +305,14 @@ func TestListen_HotUpdateAccumulatesAcrossChanges(t *testing.T) {
 	// 投递经 dispatcher goroutine 异步化（#146：OnChange 只入队，合并与
 	// 回调在单执行流串行），用通道按次等待，语义与旧同步行为等价。
 	delivered := make(chan *twoFieldCfg, 8)
-	err := Listen(stub, Bootstrap{DataId: "app.yaml", Group: "G"},
+	err := ListenCtx(context.Background(), stub, Bootstrap{DataId: "app.yaml", Group: "G"},
 		&twoFieldCfg{A: "a0", B: "b0"}, // 入口基线快照
 		func(c *twoFieldCfg) {
 			// 契约写法：整体替换调用方自身配置指针（cfg = newCfg 的等价形态）
 			delivered <- &twoFieldCfg{A: c.A, B: c.B}
 		})
 	if err != nil {
-		t.Fatalf("Listen: %v", err)
+		t.Fatalf("ListenCtx: %v", err)
 	}
 	if fired == nil {
 		t.Fatal("ListenConfig was not registered")
@@ -352,7 +352,7 @@ func waitDelivered(ch <-chan *twoFieldCfg) (*twoFieldCfg, bool) {
 // TestListen_HotUpdate_InPlaceCallerStyleAgrees（#105 语义决定项）：契约放宽
 // 后「原地修改自身配置」的写法（此前唯一不回滚、但违反旧契约的形态）与
 // 「整体替换自身指针」结果一致——闭包以库内基线起算，不回读调用方结构。
-func TestListen_HotUpdate_InPlaceCallerStyleAgrees(t *testing.T) {
+func TestListenCtx_HotUpdate_InPlaceCallerStyleAgrees(t *testing.T) {
 	var fired func(namespace, group, dataId, data string)
 	stub := &stubConfigClient{
 		listenConfigFunc: func(p vo.ConfigParam) error {
@@ -363,14 +363,14 @@ func TestListen_HotUpdate_InPlaceCallerStyleAgrees(t *testing.T) {
 
 	cfg := &twoFieldCfg{A: "a0", B: "b0"}
 	delivered := make(chan *twoFieldCfg, 8)
-	err := Listen(stub, Bootstrap{DataId: "app.yaml", Group: "G"}, cfg,
+	err := ListenCtx(context.Background(), stub, Bootstrap{DataId: "app.yaml", Group: "G"}, cfg,
 		func(c *twoFieldCfg) {
 			// 原地修改写法：*cfg = *newCfg（改的是调用方自身结构，非交付指针）
 			*cfg = *c
 			delivered <- &twoFieldCfg{A: c.A, B: c.B}
 		})
 	if err != nil {
-		t.Fatalf("Listen: %v", err)
+		t.Fatalf("ListenCtx: %v", err)
 	}
 
 	fired("ns", "G", "app.yaml", "a: a1\n")
@@ -407,7 +407,7 @@ type runtimeFieldsCfg struct {
 // latest.Store 固化为后续热更的基线并经 onChange 交付，调用方按 godoc
 // 典型用法「整体替换自身配置指针」后这些字段归零且永不恢复（OverlayMerge
 // 只做非零覆盖，零值不会被远端补回）。
-func TestListen_HotUpdatePreservesJSONDashAndUnexportedFields(t *testing.T) {
+func TestListenCtx_HotUpdatePreservesJSONDashAndUnexportedFields(t *testing.T) {
 	var fired func(namespace, group, dataId, data string)
 	stub := &stubConfigClient{
 		listenConfigFunc: func(p vo.ConfigParam) error {
@@ -417,11 +417,11 @@ func TestListen_HotUpdatePreservesJSONDashAndUnexportedFields(t *testing.T) {
 	}
 
 	delivered := make(chan *runtimeFieldsCfg, 8)
-	err := Listen(stub, Bootstrap{DataId: "app.yaml", Group: "G"},
+	err := ListenCtx(context.Background(), stub, Bootstrap{DataId: "app.yaml", Group: "G"},
 		&runtimeFieldsCfg{N: 1, Hidden: "keep-hidden", cached: "keep-cached"},
 		func(c *runtimeFieldsCfg) { delivered <- c })
 	if err != nil {
-		t.Fatalf("Listen: %v", err)
+		t.Fatalf("ListenCtx: %v", err)
 	}
 	waitOne := func(step string) *runtimeFieldsCfg {
 		t.Helper()
@@ -477,7 +477,7 @@ type seqCfg struct {
 // 克隆、各自合并后先后 Store，后 Store 者覆盖先 Store 者的合并结果（丢失
 // 更新，违反 #105「每次变更从上次生效值起算」契约）。修复后事件在单
 // dispatcher 内串行应用：16 个并发推送的字段全部生效，无一丢失。
-func TestListen_ConcurrentPushNoLostUpdate(t *testing.T) {
+func TestListenCtx_ConcurrentPushNoLostUpdate(t *testing.T) {
 	var fired func(namespace, group, dataId, data string)
 	stub := &stubConfigClient{
 		listenConfigFunc: func(p vo.ConfigParam) error {
@@ -489,7 +489,7 @@ func TestListen_ConcurrentPushNoLostUpdate(t *testing.T) {
 	var mu sync.Mutex
 	var last *wideCfg
 	delivered := make(chan struct{}, 64)
-	err := Listen(stub, Bootstrap{DataId: "app.yaml", Group: "G"}, &wideCfg{},
+	err := ListenCtx(context.Background(), stub, Bootstrap{DataId: "app.yaml", Group: "G"}, &wideCfg{},
 		func(c *wideCfg) {
 			mu.Lock()
 			last = c
@@ -497,7 +497,7 @@ func TestListen_ConcurrentPushNoLostUpdate(t *testing.T) {
 			delivered <- struct{}{}
 		})
 	if err != nil {
-		t.Fatalf("Listen: %v", err)
+		t.Fatalf("ListenCtx: %v", err)
 	}
 	if fired == nil {
 		t.Fatal("ListenConfig was not registered")
@@ -536,7 +536,7 @@ func TestListen_ConcurrentPushNoLostUpdate(t *testing.T) {
 // TestListen_EventsDeliveredInArrivalOrder 钉住 #146 修复的 FIFO 契约：
 // 顺序推送的变更按到达序逐个合并回调（回调串行、不并发、不乱序），与
 // etcdx ConfigStore「回调串行执行」的承诺对齐。
-func TestListen_EventsDeliveredInArrivalOrder(t *testing.T) {
+func TestListenCtx_EventsDeliveredInArrivalOrder(t *testing.T) {
 	var fired func(namespace, group, dataId, data string)
 	stub := &stubConfigClient{
 		listenConfigFunc: func(p vo.ConfigParam) error {
@@ -546,10 +546,10 @@ func TestListen_EventsDeliveredInArrivalOrder(t *testing.T) {
 	}
 
 	delivered := make(chan int, 16)
-	err := Listen(stub, Bootstrap{DataId: "app.yaml", Group: "G"}, &seqCfg{},
+	err := ListenCtx(context.Background(), stub, Bootstrap{DataId: "app.yaml", Group: "G"}, &seqCfg{},
 		func(c *seqCfg) { delivered <- c.N })
 	if err != nil {
-		t.Fatalf("Listen: %v", err)
+		t.Fatalf("ListenCtx: %v", err)
 	}
 
 	const n = 8
@@ -596,10 +596,10 @@ func TestLoaderAndSource_ShareBridgeSameKey(t *testing.T) {
 	// loader 先注册（热更路径）。断言回调**次数**而非合并值——
 	// OverlayMerge 的覆盖语义不属本测试面（#177 钉的是收没收到）。
 	var loaderGot atomic.Int32
-	if err := Listen(stub, cfg, &hotCfg{N: 1}, func(*hotCfg) {
+	if err := ListenCtx(context.Background(), stub, cfg, &hotCfg{N: 1}, func(*hotCfg) {
 		loaderGot.Add(1)
 	}); err != nil {
-		t.Fatalf("loader Listen: %v", err)
+		t.Fatalf("loader ListenCtx: %v", err)
 	}
 
 	// source 同 key 注册（此前被 SDK 静默丢弃）。

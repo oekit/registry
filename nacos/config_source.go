@@ -18,7 +18,7 @@ import (
 // ConfigSource 将 Nacos 配置项适配为 config.ConfigSource（读 + 监听），
 // 使 config.ConfigWatcher 可以直接消费 Nacos，而无需再手写一份监听逻辑。
 //
-// 与 Listen 的区别：Listen 自带「拉取 + YAML 解析 + OverlayMerge + 回调」
+// 与 ListenCtx 的区别：ListenCtx 自带「拉取 + YAML 解析 + OverlayMerge + 回调」
 // 的合并语义；ConfigSource 只负责原始内容的读取与变更通知，
 // 解析和合并策略由 ConfigWatcher 的 parser/回调决定。
 type ConfigSource struct {

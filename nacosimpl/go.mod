@@ -21,7 +21,7 @@ require (
 	github.com/oekit/registry v0.9.0
 )
 
-require github.com/oekit/pkg v0.64.0
+require github.com/oekit/pkg v0.65.0
 
 require (
 	github.com/alibabacloud-go/alibabacloud-gateway-pop v0.0.6 // indirect

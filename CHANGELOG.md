@@ -1,3 +1,7 @@
+## [v0.10.0] — 2026-11-30
+
+- - feat: sdbridge 收尾两件（registry#291，2026-11-30 深挖审计）——`ResolveServiceName`（hertz/nns ↔ kitex/nns 逐字双生的三级兜底链单源，local 惰性访问器规避 nns 依赖方向）+ `ApplyRegistrar`（mock 静默/非 mock 降级显式报错门单源，kitex 两处内联分支与 hertz applyRegistrar 上收）。连带地板跑步机：pkg v0.64.0 / concurrency v0.41.1 / logx v0.14.0。
+
 ## [v0.9.0] — 2026-11-29
 
 - refactor(nacos)!: 删除 Deprecated 兼容入口 Listen[T]（#280）——与 ListenCtx 同参同返回，0 生产调用方（7 处测试已迁 ListenCtx），doc.go 示例同步。BREAKING 迁移：Listen[T](...) → ListenCtx[T](...)（ctx 显式化，语义不变）。

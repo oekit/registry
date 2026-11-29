@@ -17,11 +17,11 @@ go 1.26.0
 require (
 	github.com/nacos-group/nacos-sdk-go/v2 v2.3.6
 	github.com/oekit/core v0.20.0 // indirect
-	github.com/oekit/logx v0.13.0
+	github.com/oekit/logx v0.14.0
 	github.com/oekit/registry v0.9.0
 )
 
-require github.com/oekit/pkg v0.62.0
+require github.com/oekit/pkg v0.64.0
 
 require (
 	github.com/alibabacloud-go/alibabacloud-gateway-pop v0.0.6 // indirect

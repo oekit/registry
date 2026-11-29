@@ -1,3 +1,9 @@
+## [v0.9.0] — 2026-11-29
+
+- refactor(nacos)!: 删除 Deprecated 兼容入口 Listen[T]（#280）——与 ListenCtx 同参同返回，0 生产调用方（7 处测试已迁 ListenCtx），doc.go 示例同步。BREAKING 迁移：Listen[T](...) → ListenCtx[T](...)（ctx 显式化，语义不变）。
+
+关联问题单：registry#280。
+
 ## [v0.8.4] — 2026-11-23
 
 - build: 依赖地板对齐（矩阵地板波次）——新地板：github.com/oekit/pkg v0.60.0 。零行为变化；已发布产物的 go.mod 地板此前滞后于矩阵登记版本，本版把新地板焊进已发布产物。

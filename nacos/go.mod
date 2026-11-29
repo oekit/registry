@@ -19,8 +19,8 @@ require (
 )
 
 require (
-	github.com/oekit/concurrency v0.41.1
-	github.com/oekit/registry v0.9.0
+	github.com/oekit/concurrency v0.42.0
+	github.com/oekit/registry v0.10.0
 )
 
 require (

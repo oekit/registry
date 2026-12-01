@@ -1,3 +1,11 @@
+## [nacos/v0.3.0] — 2026-12-01
+
+- - 2026-12-01 六路审计·通信族收编（registry#301, registry#302）：registry.CloneInstances 新增——实例深拷贝单源（含 Metadata map、nil 保持 nil；nns/client copyInstances 与 instancewatcher deepCopyInstances 双副本收编面，消费方随地板波迁移）；registry/nacos 导出 BridgeHooks——configbridge 注入面三闭包单源（nacosimpl 私有逐字近同副本的收编面，其 panic 日志组件名随迁移归一 registry/nacos）
+
+## [v0.11.0] — 2026-12-01
+
+- - 2026-12-01 六路审计·通信族收编（registry#301, registry#302）：registry.CloneInstances 新增——实例深拷贝单源（含 Metadata map、nil 保持 nil；nns/client copyInstances 与 instancewatcher deepCopyInstances 双副本收编面，消费方随地板波迁移）；registry/nacos 导出 BridgeHooks——configbridge 注入面三闭包单源（nacosimpl 私有逐字近同副本的收编面，其 panic 日志组件名随迁移归一 registry/nacos）
+
 ## [v0.10.0] — 2026-11-30
 
 - - feat: sdbridge 收尾两件（registry#291，2026-11-30 深挖审计）——`ResolveServiceName`（hertz/nns ↔ kitex/nns 逐字双生的三级兜底链单源，local 惰性访问器规避 nns 依赖方向）+ `ApplyRegistrar`（mock 静默/非 mock 降级显式报错门单源，kitex 两处内联分支与 hertz applyRegistrar 上收）。连带地板跑步机：pkg v0.64.0 / concurrency v0.41.1 / logx v0.14.0。

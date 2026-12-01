@@ -8,6 +8,9 @@ import (
 
 // 首读重试的默认参数（registry/nacos）。
 //
+// **作用面**：配置**加载**面（[LoadAndMerge]）——启动期一次性读取并与本地
+// 配置合并。**不作用于** [ConfigSource.Read]（按次读面，见该方法的说明）。
+//
 // 为什么默认开启：配置**首读**失败在「Nacos 开了鉴权 + ClusterIP 短暂没有
 // ready 后端」时是常态而非异常——SDK 取配置前必须先 login，此刻 login
 // connection refused ⇒ 拿不到 token ⇒ 后续读取一律 403「user not found」；
@@ -37,8 +40,10 @@ type Bootstrap struct {
 	ServiceName string `yaml:"service_name"` // service registration name
 	GrpcPort    uint64 `yaml:"grpc_port"`    // gRPC port override (for NodePort: set to container port 9848)
 
-	// FirstReadAttempts 是配置**首次读取**的最大尝试次数。
+	// FirstReadAttempts 是配置**加载首读**（[LoadAndMerge]）的最大尝试次数。
 	// 0 = 用 DefaultFirstReadAttempts（3）；负数 = 关闭重试（只读一次）。
+	// ⚠️ **不作用于 [ConfigSource.Read]**——读面是按次读，失败语义归调用方
+	// （见 ConfigSource.Read 的说明）。
 	FirstReadAttempts int `yaml:"first_read_attempts"`
 	// FirstReadBackoffSeconds 是首读重试的退避基数（秒）。
 	// 0 = 用 DefaultFirstReadBackoff（2s）；第 n 次尝试前睡 (n-1)×base。
@@ -48,7 +53,7 @@ type Bootstrap struct {
 	FirstReadBackoffSeconds int `yaml:"first_read_backoff_seconds"`
 }
 
-// FirstReadAttemptsOrDefault 返回首读的总尝试次数：
+// FirstReadAttemptsOrDefault 返回**配置加载首读**的总尝试次数：
 // 负数 = 关闭重试（1 次）；0 = 默认 DefaultFirstReadAttempts；正数 = 显式值。
 func (b Bootstrap) FirstReadAttemptsOrDefault() int {
 	switch {
@@ -61,7 +66,7 @@ func (b Bootstrap) FirstReadAttemptsOrDefault() int {
 	}
 }
 
-// FirstReadBackoffOrDefault 返回首读重试的退避基数（非正值一律回默认）。
+// FirstReadBackoffOrDefault 返回**配置加载首读**重试的退避基数（非正值一律回默认）。
 func (b Bootstrap) FirstReadBackoffOrDefault() time.Duration {
 	if b.FirstReadBackoffSeconds <= 0 {
 		return DefaultFirstReadBackoff

@@ -6,9 +6,10 @@ import (
 
 	"github.com/nacos-group/nacos-sdk-go/v2/clients/config_client"
 	"github.com/nacos-group/nacos-sdk-go/v2/vo"
-	"github.com/oekit/logx"
 	"github.com/oekit/pkg/contextx"
 	"github.com/oekit/registry"
+	"github.com/oekit/registry/nacos"
+
 	"github.com/oekit/registry/configbridge"
 )
 
@@ -42,27 +43,12 @@ func NewConfigStore(client config_client.IConfigClient) (*ConfigStore, error) {
 	if client == nil {
 		return nil, ErrNilClient
 	}
-	bridge := configbridge.For(client, configbridge.Hooks{
-		Listen: func(dataID, group string, onChange configbridge.ChangeFunc) error {
-			return client.ListenConfig(vo.ConfigParam{
-				DataId:   dataID,
-				Group:    group,
-				OnChange: onChange,
-			})
-		},
-		Cancel: func(dataID, group string) error {
-			return client.CancelListenConfig(vo.ConfigParam{
-				DataId: dataID,
-				Group:  group,
-			})
-		},
-		OnPanic: func(dataID, group string, r any, stack string) {
-			// #96/#125 同口径：SDK 派发链无 recover，消费方回调 panic 会打死
-			// 进程；桥逐订阅隔离，此处接本仓日志面（父仓 configbridge 零 logx）。
-			log.Error("config change callback panicked (isolated)",
-				"dataId", dataID, "group", group, logx.ErrKey, r, "stack", stack)
-		},
-	})
+	// hooks 收编 registry/nacos.BridgeHooks 单源（registry#302）：Listen/Cancel
+	// 是对同一 IConfigClient 的同一对 SDK 调用、OnPanic 文案字段一致——此前
+	// 私有逐字近同副本纯冗余（configbridge.For 按 client 身份去重下功能
+	// 正确但维护双份）。副作用（观测面）：panic 日志组件名从 registry/nacosimpl
+	// 归一为 registry/nacos（单源日志面，随 CHANGELOG 注明）。
+	bridge := configbridge.For(client, nacos.BridgeHooks(client))
 	return &ConfigStore{
 		client:  client,
 		bridge:  bridge,

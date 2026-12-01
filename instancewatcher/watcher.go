@@ -181,7 +181,7 @@ func (h *InstanceWatcher) GetHealthyInstances(serviceName string) []registry.Ins
 	if !ok {
 		return nil
 	}
-	return deepCopyInstances(instances)
+	return registry.CloneInstances(instances)
 }
 
 func (h *InstanceWatcher) checkAll(ctx context.Context) {
@@ -211,7 +211,7 @@ func (h *InstanceWatcher) checkService(ctx context.Context, serviceName string) 
 	}
 
 	// 深拷贝实例列表，防止回调或外部代码修改缓存数据
-	copied := deepCopyInstances(current)
+	copied := registry.CloneInstances(current)
 
 	h.mu.Lock()
 	prev := h.cache[serviceName]
@@ -245,7 +245,7 @@ func (h *InstanceWatcher) checkService(ctx context.Context, serviceName string) 
 		Service: serviceName,
 		// 回调专属深拷贝：copied 同时是 h.cache 的存储值，若直接交给回调，
 		// 回调中的修改会污染缓存与下一次 diff 的 prev 基线（review L8）
-		Instances: deepCopyInstances(copied),
+		Instances: registry.CloneInstances(copied),
 	}
 	if len(prev) == 0 && len(copied) > 0 {
 		evt.Type = EventAdded
@@ -280,7 +280,7 @@ func (h *InstanceWatcher) checkService(ctx context.Context, serviceName string) 
 		// 一个回调改 Instances（含 Metadata map）会与其它回调竞争——
 		// 串行派发时代仅靠「回调别改事件」的自觉，并发后必须显式隔离。
 		cbEvt := evt
-		cbEvt.Instances = deepCopyInstances(evt.Instances)
+		cbEvt.Instances = registry.CloneInstances(evt.Instances)
 		pendingCount.Add(1)
 		async.GoSafe(func() {
 			defer pendingCount.Add(-1)
@@ -331,23 +331,4 @@ func metadataEqual(a, b map[string]string) bool {
 		}
 	}
 	return true
-}
-
-// deepCopyInstances 深拷贝实例列表（含 Metadata map）。
-func deepCopyInstances(instances []registry.Instance) []registry.Instance {
-	if instances == nil {
-		return nil
-	}
-	out := make([]registry.Instance, len(instances))
-	copy(out, instances)
-	for i := range out {
-		if out[i].Metadata != nil {
-			meta := make(map[string]string, len(out[i].Metadata))
-			for k, v := range out[i].Metadata {
-				meta[k] = v
-			}
-			out[i].Metadata = meta
-		}
-	}
-	return out
 }

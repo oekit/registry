@@ -18,7 +18,8 @@ require (
 	github.com/nacos-group/nacos-sdk-go/v2 v2.3.6
 	github.com/oekit/core v0.21.0 // indirect
 	github.com/oekit/logx v0.14.0
-	github.com/oekit/registry v0.10.0
+	github.com/oekit/registry v0.11.0
+	github.com/oekit/registry/nacos v0.3.0
 )
 
 require github.com/oekit/pkg v0.67.0
@@ -57,6 +58,7 @@ require (
 	github.com/matttproud/golang_protobuf_extensions v1.0.1 // indirect
 	github.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd // indirect
 	github.com/modern-go/reflect2 v1.0.2 // indirect
+	github.com/oekit/concurrency v0.42.0 // indirect
 	github.com/orcaman/concurrent-map v0.0.0-20210501183033-44dafcb38ecc // indirect
 	github.com/pkg/errors v0.9.1 // indirect
 	github.com/prometheus/client_golang v1.12.2 // indirect
@@ -72,14 +74,17 @@ require (
 	golang.org/x/sync v0.10.0 // indirect
 	golang.org/x/sys v0.30.0 // indirect
 	golang.org/x/text v0.21.0 // indirect
-	golang.org/x/time v0.1.0 // indirect
+	golang.org/x/time v0.14.0 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20240814211410-ddb44dafa142 // indirect
 	google.golang.org/grpc v1.67.3 // indirect
 	google.golang.org/protobuf v1.36.5 // indirect
 	gopkg.in/ini.v1 v1.67.0 // indirect
 	gopkg.in/natefinch/lumberjack.v2 v2.0.0 // indirect
+	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
 
 // 本地开发用：父仓源码就在上一级目录。发布后 replace 对消费方无效（只有主模块
 // 的 replace 生效），消费方走上面 require 的已发布版本。
 replace github.com/oekit/registry => ../
+
+replace github.com/oekit/registry/nacos => ../nacos

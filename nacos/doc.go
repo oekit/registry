@@ -27,7 +27,7 @@
 //
 // 加载远程配置并合并：
 //
-//	err = nacos.LoadAndMerge(client, cfg.Nacos, &cfg)
+//	err = nacos.LoadAndMerge(ctx, client, cfg.Nacos, &cfg)
 //
 // 监听配置变更（ctx 取消即收尾注销监听，registry#251）：
 //

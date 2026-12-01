@@ -514,3 +514,113 @@ func TestRemoveDropsBridge(t *testing.T) {
 		t.Fatalf("新桥应独立注册底层监听, got %d", listen)
 	}
 }
+
+// TestUnsubscribeCleansInternalTables 是第七轮审计 Lane-4#4 的回归钉：
+// per-key dispatches 派发互斥量与 bridged 表项此前永不删除——反复增删同 key
+// 的长驻进程（动态注册/注销监听）里表项只增不减（慢泄漏）。摘空即清：
+// 最后一个订阅者离开时 subs/bridged/dispatches 三张表对该 key 全部回收
+// （白盒断言 len == 0，仓内测试为同包白盒惯例）；另一 key 仍活跃时其表项
+// 不受影响，且回收后再注册走既有懒初始化路径、行为与首次构造一致。
+func TestUnsubscribeCleansInternalTables(t *testing.T) {
+	fk := &fakeBackend{}
+	b := New(fk.hooks())
+
+	// 邻居 key 常驻：验证回收只作用于摘空的 key。
+	nh, err := b.Subscribe("nd", "g", func(_, _, _, _ string) {})
+	if err != nil {
+		t.Fatalf("邻居 key Subscribe: %v", err)
+	}
+	defer func() {
+		if uerr := b.Unsubscribe("nd", "g", nh); uerr != nil {
+			t.Errorf("邻居 key Unsubscribe: %v", uerr)
+		}
+	}()
+
+	const rounds = 50
+	for i := 0; i < rounds; i++ {
+		h, err := b.Subscribe("d", "g", func(_, _, _, _ string) {})
+		if err != nil {
+			t.Fatalf("round %d Subscribe: %v", i, err)
+		}
+		if err := b.Unsubscribe("d", "g", h); err != nil {
+			t.Fatalf("round %d Unsubscribe: %v", i, err)
+		}
+	}
+
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.subs) != 1 {
+		t.Errorf("subs 应只剩邻居 key 一项, got %d", len(b.subs))
+	}
+	if _, ok := b.subs[keyOf("nd", "g")]; !ok {
+		t.Error("邻居 key 的订阅表项不得被误删")
+	}
+	// 摘空的 key 在三张表里都不得驻留（白盒按 key 断言；邻居 key 的
+	// bridged 表项仍活跃、合法保留）。
+	if _, ok := b.bridged[keyOf("d", "g")]; ok {
+		t.Error("Lane-4#4: 摘空后 bridged 表项应回收（此前 false 哨兵永驻）")
+	}
+	if _, ok := b.bridged[keyOf("nd", "g")]; !ok {
+		t.Error("邻居 key 的 bridged 表项不得被误删")
+	}
+	if _, ok := b.dispatches[keyOf("d", "g")]; ok {
+		t.Error("Lane-4#4: 摘空后 dispatches 派发互斥量应回收（此前永不删除）")
+	}
+	if len(b.pending) != 0 {
+		t.Errorf("pending 占位应全部收口, got %d", len(b.pending))
+	}
+}
+
+// TestCleanedTablesResubscribeRebuilds 钉住回收后的重建语义：表项
+// 摘空清理后再订阅必须走既有懒初始化路径——重新 Listen 底层、派发锁重建、
+// 推送照常投递（回收不得改变首次构造的行为）。
+func TestCleanedTablesResubscribeRebuilds(t *testing.T) {
+	fk := &fakeBackend{}
+	b := New(fk.hooks())
+
+	h1, err := b.Subscribe("d", "g", func(_, _, _, _ string) {})
+	if err != nil {
+		t.Fatalf("首次 Subscribe: %v", err)
+	}
+	err = b.Unsubscribe("d", "g", h1)
+	if err != nil {
+		t.Fatalf("首次 Unsubscribe: %v", err)
+	}
+	if listen, _ := fk.counts(); listen != 1 {
+		t.Fatalf("首轮应 Listen 一次, got %d", listen)
+	}
+
+	// 清理后再注册：重新走底层 Listen（bridged 表项已摘，首订阅者语义）。
+	var got string
+	done := make(chan struct{}, 1)
+	h2, err := b.Subscribe("d", "g", func(_, _, _, s string) {
+		got = s
+		done <- struct{}{}
+	})
+	if err != nil {
+		t.Fatalf("清理后 Subscribe: %v", err)
+	}
+	if listen, _ := fk.counts(); listen != 2 {
+		t.Fatalf("清理后再注册应重新 Listen（首订阅者语义）, got %d", listen)
+	}
+	fk.push("after-clean")
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("清理重建后推送未投递")
+	}
+	if got != "after-clean" {
+		t.Fatalf("投递内容 = %q, want after-clean", got)
+	}
+	if err := b.Unsubscribe("d", "g", h2); err != nil {
+		t.Fatalf("收尾 Unsubscribe: %v", err)
+	}
+
+	// 再订阅产生过派发锁（relay lockFor 懒建）——收尾后同样必须回收。
+	b.mu.Lock()
+	residual := len(b.subs) + len(b.bridged) + len(b.dispatches) + len(b.pending)
+	b.mu.Unlock()
+	if residual != 0 {
+		t.Fatalf("派发后收尾仍应全表回收（含 dispatches 懒建项）, residual=%d", residual)
+	}
+}

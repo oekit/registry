@@ -78,7 +78,10 @@ func (s *ConfigSource) Read() ([]byte, error) {
 // ctx 取消后：onChange 不再向调用方投递，且自动调用 SDK CancelListenConfig
 // 反注册监听（#126）——SDK 有反注册 API（同矩阵 nacosimpl.StopListenConfig
 // 即调它实现），不反注册会让被取消的 watcher 留下永不释放的 SDK 监听
-// （cacheMap 条目、服务端数据监听、推送 goroutine 只增不减）。
+// （cacheMap 条目、服务端数据监听、推送 goroutine 只增不减）。不可取消
+// ctx（Done() == nil，如 Background）不启动收尾 goroutine（第七轮审计
+// Lane-4#2）——无取消语义则无收尾可言，goroutine 阻塞在 nil channel 上
+// 只会永久驻留；本方法同步返回后不再遗留任何后台 goroutine。
 //
 // onChange 的 panic 被就地隔离（recover 转错误日志，#96）：SDK config 侧
 // 在独立 goroutine 上裸调 OnChange（config_client.go 无 recover），回调
@@ -127,18 +130,25 @@ func (s *ConfigSource) Watch(ctx context.Context, onChange func()) {
 	// #144：收尾 goroutine 会跑进桥的底层 CancelListenConfig——SDK 内部
 	// 断言/空指针等 panic 会沿 goroutine 逃逸打死宿主进程。照仓内先例
 	// 加内联 recover：panic 转错误日志，反注册失败只损失一次清理，不炸进程。
-	go func() {
-		defer func() {
-			if r := recover(); r != nil {
-				log.Error("cancel listen config panicked (isolated)",
-					"dataId", s.cfg.DataId, logx.ErrKey, r, "stack", string(debug.Stack()))
+	//
+	// 第七轮审计 Lane-4#2：不可取消 ctx（Background/TODO，Done() 为 nil）
+	// 不启动收尾 goroutine——它只会永久阻塞在 nil channel 上，给调用方平白
+	// 多驻留一个 goroutine（照抄同模块 ListenCtx 的护栏，config_loader.go
+	// 同口径）。不可取消 ctx 无「取消收尾」可言，注册成功即观察面收口。
+	if ctxDone := ctx.Done(); ctxDone != nil {
+		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					log.Error("cancel listen config panicked (isolated)",
+						"dataId", s.cfg.DataId, logx.ErrKey, r, "stack", string(debug.Stack()))
+				}
+			}()
+			<-ctxDone
+			if err := bridge.Unsubscribe(s.cfg.DataId, s.cfg.GroupOrDefault(), id); err != nil {
+				log.Error("cancel listen config failed", "dataId", s.cfg.DataId, logx.ErrKey, err)
 			}
 		}()
-		<-ctx.Done()
-		if err := bridge.Unsubscribe(s.cfg.DataId, s.cfg.GroupOrDefault(), id); err != nil {
-			log.Error("cancel listen config failed", "dataId", s.cfg.DataId, logx.ErrKey, err)
-		}
-	}()
+	}
 }
 
 // BridgeHooks 为 configClient 构造 configbridge 注入面（Listen/Cancel 对

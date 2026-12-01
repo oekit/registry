@@ -197,7 +197,9 @@ func (b *Bridge) Subscribe(dataID, group string, cb func(namespace, group, dataI
 // true 并返回错误——订阅句柄仍有效，调用方可用同句柄重试。此前先摘句柄再
 // 锁外 Cancel、失败不回滚：句柄从表里永久消失而底层监听仍活着，订阅变成
 // 无主泄漏（谁也无法再摘）。失败按「监听未取消」处理（SDK CancelListenConfig
-// 无半取消语义）；成功才把 bridged 复位，后续首订阅者会重新 Listen。
+// 无半取消语义）；成功才摘除 bridged 表项（第七轮审计 Lane-4#4：摘空即清、
+// 不留 false 哨兵，per-key dispatches 互斥量同批回收），后续首订阅者会重新
+// Listen 并按懒初始化重建派发锁。
 func (b *Bridge) Unsubscribe(dataID, group string, id Handle) error {
 	k := keyOf(dataID, group)
 
@@ -227,13 +229,21 @@ func (b *Bridge) Unsubscribe(dataID, group string, id Handle) error {
 			return nil
 		}
 
-		// 最后一个订阅者：本地表项先落定（key 清空、bridged 复位），占位后
-		// 锁外调可能含网络调用的 hooks.Cancel（#250）。等待者不会在 Cancel
-		// 在途时抢先重新注册（pending 挡在 Listen 之前）。
+		// 最后一个订阅者：本地表项先落定（key 清空、bridged/dispatches 同步
+		// 回收），占位后锁外调可能含网络调用的 hooks.Cancel（#250）。等待者
+		// 不会在 Cancel 在途时抢先重新注册（pending 挡在 Listen 之前）。
+		//
+		// 第七轮审计 Lane-4#4：per-key dispatches 互斥量与 bridged 表项此前
+		// 永不删除——反复增删同 key 的长驻进程里表项只增不减（慢泄漏）。摘空
+		// 即清：delete 均在本 b.mu 临界段内、与 relay 的 lockFor 读取互斥；
+		// 后续再注册按既有懒初始化路径重建（lockFor 懒建 / 首订阅者 Listen
+		// 后置 bridged），语义与首次构造完全一致。Cancel 失败回滚时按原样
+		// 恢复（下方 err 分支）。
 		ch := make(chan struct{})
 		b.pending[k] = ch
 		delete(b.subs, k)
-		b.bridged[k] = false
+		delete(b.bridged, k)
+		delete(b.dispatches, k)
 		b.mu.Unlock()
 
 		err := b.hooks.Cancel(dataID, group)

@@ -90,7 +90,7 @@ func TestLoadAndMerge_ErrorNamesEffectiveGroup(t *testing.T) {
 			return "", errors.New("nacos down")
 		},
 	}
-	err := LoadAndMerge(stub, Bootstrap{DataId: "app.yaml"}, &hotCfg{})
+	err := LoadAndMerge(context.Background(), stub, Bootstrap{DataId: "app.yaml"}, &hotCfg{})
 	if err == nil {
 		t.Fatal("LoadAndMerge 必须上抛 GetConfig 错误")
 	}
@@ -242,6 +242,38 @@ func TestConfigSource_Watch_NilCtx(t *testing.T) {
 	if delivered != 1 {
 		t.Fatalf("onChange delivered = %d, want 1（nil ctx 按 Background 正常投递）", delivered)
 	}
+	if err := s.Err(); err != nil {
+		t.Errorf("Err() = %v, want nil (listen registered fine)", err)
+	}
+}
+
+// TestConfigSource_Watch_NonCancelableCtxNoGoroutineLeak 是第七轮审计
+// Lane-4#2 的回归钉：不可取消 ctx（Background，Done() == nil）下 Watch
+// 不得启动收尾 goroutine——修复前收尾 goroutine 无条件启动，永久阻塞在
+// nil channel 上（select 的 default 分支救不了裸 <-ctx.Done()），调用方
+// 每 Watch 一次就多驻留一个永不退出的 goroutine。照 ListenCtx 的护栏
+// （config_loader.go 同口径）：ctxDone := ctx.Done(); ctxDone != nil 才启动。
+// 回归面用仓内惯例 runtime.NumGoroutine（waitGoroutinesBack）。
+func TestConfigSource_Watch_NonCancelableCtxNoGoroutineLeak(t *testing.T) {
+	var fired func(namespace, group, dataId, data string)
+	stub := &stubConfigClient{
+		listenConfigFunc: func(p vo.ConfigParam) error {
+			fired = p.OnChange
+			return nil
+		},
+	}
+	baseline := runtime.NumGoroutine()
+
+	s := NewConfigSource(stub, Bootstrap{DataId: "app.yaml", Group: "G"})
+	s.Watch(context.Background(), func() {}) // Background 不可取消：无收尾可言
+	if fired == nil {
+		t.Fatal("ListenConfig was not registered")
+	}
+
+	// Watch 同步返回后不得遗留收尾 goroutine（修复前每次调用泄漏一个）。
+	waitGoroutinesBack(t, baseline)
+
+	// 注册面照常可用：监听挂上、Err() 清零。
 	if err := s.Err(); err != nil {
 		t.Errorf("Err() = %v, want nil (listen registered fine)", err)
 	}

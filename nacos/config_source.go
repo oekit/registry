@@ -47,11 +47,10 @@ func NewConfigSource(client config_client.IConfigClient, cfg Bootstrap) *ConfigS
 }
 
 // Read 读取当前配置内容。
+//
+// 首读失败按退避重试（口径同 LoadAndMerge，见 loadRemoteConfig）。
 func (s *ConfigSource) Read() ([]byte, error) {
-	content, err := s.client.GetConfig(vo.ConfigParam{
-		DataId: s.cfg.DataId,
-		Group:  s.cfg.GroupOrDefault(),
-	})
+	content, err := loadRemoteConfig(s.client, s.cfg)
 	if err != nil {
 		// #196：错误面与请求面同源（GroupOrDefault），口径同 LoadAndMerge。
 		return nil, errors.Wrapf(err, "get nacos config [%s/%s]", s.cfg.GroupOrDefault(), s.cfg.DataId)

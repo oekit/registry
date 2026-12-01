@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"runtime/debug"
 	"sync/atomic"
+	"time"
 
 	"github.com/oekit/concurrency/async"
 	"github.com/oekit/core/config"
@@ -21,12 +22,51 @@ import (
 
 var log = logx.Delegating("registry/nacos")
 
+// loadRemoteConfig 读取远端配置内容，**首读失败按退避重试**。
+//
+// 为什么重试：见 [DefaultFirstReadAttempts] 的说明——首读失败在「Nacos 开了
+// 鉴权 + ClusterIP 短暂没有 ready 后端」时是常态，不重试等于让消费方在启动
+// 窗口静默永久回落本地配置（运行时真相源失效）。
+//
+// 重试范围：只覆盖「取配置」这一步（GetConfig 失败）。取到内容但为空**不是**
+// 失败——走「用本地配置」的既有语义不变。
+//
+// 重试安全性：GetConfig 只读、无副作用；SDK 每次取配置都是独立的带鉴权请求
+// （不缓存登录态）⇒ 重试会重新 login，这正是「重试后拿到 token、后续读取不再
+// 403」的前提。
+//
+// 返回最后一次尝试的原始错误，由调用方按各自口径包装。
+func loadRemoteConfig(client config_client.IConfigClient, cfg Bootstrap) (string, error) {
+	return loadRemoteConfigWithBackoff(client, cfg, cfg.FirstReadBackoffOrDefault())
+}
+
+// loadRemoteConfigWithBackoff 是带显式退避基数的实现——退避基数从
+// Bootstrap 解析（loadRemoteConfig）与测试注入走同一条代码路径。
+func loadRemoteConfigWithBackoff(client config_client.IConfigClient, cfg Bootstrap, backoff time.Duration) (string, error) {
+	attempts := cfg.FirstReadAttemptsOrDefault()
+	var err error
+	for attempt := 1; attempt <= attempts; attempt++ {
+		if attempt > 1 {
+			time.Sleep(time.Duration(attempt-1) * backoff)
+		}
+		var content string
+		content, err = client.GetConfig(vo.ConfigParam{
+			DataId: cfg.DataId,
+			Group:  cfg.GroupOrDefault(),
+		})
+		if err == nil {
+			return content, nil
+		}
+		log.Warn("get nacos config failed",
+			"dataId", cfg.DataId, "group", cfg.GroupOrDefault(),
+			"attempt", attempt, "attempts", attempts, logx.ErrKey, err)
+	}
+	return "", err
+}
+
 // LoadAndMerge 从 Nacos 拉取远程配置并与本地配置进行覆盖式合并。
 func LoadAndMerge[T any](client config_client.IConfigClient, cfg Bootstrap, local *T) error {
-	content, err := client.GetConfig(vo.ConfigParam{
-		DataId: cfg.DataId,
-		Group:  cfg.GroupOrDefault(),
-	})
+	content, err := loadRemoteConfig(client, cfg)
 	if err != nil {
 		// #196：错误面与请求面同源（GroupOrDefault）——此前用裸 cfg.Group，
 		// 空分组时实际请求 DEFAULT_GROUP、消息却渲染成 "[/app.yaml]"，

@@ -19,7 +19,7 @@ go get github.com/oekit/registry@v0.11.1
 
 # 要用 Nacos 实现 / Nacos 客户端门面（各自独立发版，按需取）
 go get github.com/oekit/registry/nacosimpl@v0.3.1
-go get github.com/oekit/registry/nacos@v0.3.1
+go get github.com/oekit/registry/nacos@v0.3.2
 ```
 
 > **为什么 Nacos 实现是嵌套模块**：实测 `nacos-sdk-go/v2` 单独引入即拖进 **63 个第三方模块**

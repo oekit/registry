@@ -1,3 +1,7 @@
+## [v0.11.1] — 2026-12-01
+
+- refactor: 消费面随 v0.11.0/v0.3.0 迁移单源（2026-12-01 审计·通信族条目）+ pkg 地板 v0.67.0 随迁（tag 快照 CHANGELOG 回填：本版段在打 tag 时漏写，按 matrix-tools #151 先例补记——tag 快照不可动，本段落 main 供审计核验）。
+
 ## [nacos/v0.3.0] — 2026-12-01
 
 - - 2026-12-01 六路审计·通信族收编（registry#301, registry#302）：registry.CloneInstances 新增——实例深拷贝单源（含 Metadata map、nil 保持 nil；nns/client copyInstances 与 instancewatcher deepCopyInstances 双副本收编面，消费方随地板波迁移）；registry/nacos 导出 BridgeHooks——configbridge 注入面三闭包单源（nacosimpl 私有逐字近同副本的收编面，其 panic 日志组件名随迁移归一 registry/nacos）

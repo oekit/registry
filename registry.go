@@ -221,3 +221,29 @@ func EncodeTargetTags(host string, tags map[string]string) string {
 // 说明：Kitex/Hertz 的实例类型转换函数（原 InstancesToKitex/InstancesToHertz）
 // 已迁至 kitex 仓的 kitex/registry 与 hertz 仓的 hertz/registry 包——
 // 本包是 provider 无关的 SPI，不得 import 任何具体框架（oekit 平台契约 github.com/oekit/oekit.github.io/blob/main/docs/PLATFORM_CONTRACT.md）。
+
+// CloneInstances 深拷贝实例列表（含每项的 Metadata map）——实例快照契约的
+// 对账基础：缓存/回调/扇出各消费方拿到的是互不共享的副本，改写一方不会
+// 串味。nil 输入返回 nil；元素内 nil Metadata 保持 nil（不产生空 map）。
+//
+// 单源说明：nns/client（copyInstances）与 instancewatcher（deepCopyInstances）
+// 曾各持一份逐字等价实现——同一 SPI 类型的深拷贝漂移会直接破坏快照契约的
+// 对账口径（两仓同处「订阅方拿到一致实例视图」的职责面），收编到 SPI 所在仓
+// 一处（消费方随各自地板波迁移）。
+func CloneInstances(instances []Instance) []Instance {
+	if instances == nil {
+		return nil
+	}
+	out := make([]Instance, len(instances))
+	copy(out, instances)
+	for i := range out {
+		if out[i].Metadata != nil {
+			meta := make(map[string]string, len(out[i].Metadata))
+			for k, v := range out[i].Metadata {
+				meta[k] = v
+			}
+			out[i].Metadata = meta
+		}
+	}
+	return out
+}

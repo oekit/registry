@@ -48,9 +48,24 @@ func NewConfigSource(client config_client.IConfigClient, cfg Bootstrap) *ConfigS
 
 // Read 读取当前配置内容。
 //
-// 首读失败按退避重试（口径同 LoadAndMerge，见 loadRemoteConfig）。
+// ⚠️ **本方法不做重试**（口径与 v0.3.0 逐字相同）：读面是**按次读**，
+// 不是「首读」——每次变更通知都会再读一次（见 core/config watcher 与
+// kitex 治理层），而调用方通常**自带**失败语义：
+//
+//   - core/config watcher：读失败由它自己报错/记录；
+//   - kitex 治理层：读失败要**立刻可见**（记降级态 + 后台退避重试，
+//     见 GovernanceConfig.SubscriptionStates）。
+//
+// 上游若在读面内隐式重试，失败信号会被重试吞掉——调用方看不到「读失败」，
+// 降级态永不出现（kitex 治理层的实测：首拉失败被重试掩盖 ⇒ 降级态缺失）。
+//
+// 首读退避重试的落点是 [LoadAndMerge]（**配置加载**面：启动期一次性读取
+// 并与本地配置合并）——那里「读失败即永久回落本地配置」，重试才有语义。
 func (s *ConfigSource) Read() ([]byte, error) {
-	content, err := loadRemoteConfig(s.client, s.cfg)
+	content, err := s.client.GetConfig(vo.ConfigParam{
+		DataId: s.cfg.DataId,
+		Group:  s.cfg.GroupOrDefault(),
+	})
 	if err != nil {
 		// #196：错误面与请求面同源（GroupOrDefault），口径同 LoadAndMerge。
 		return nil, errors.Wrapf(err, "get nacos config [%s/%s]", s.cfg.GroupOrDefault(), s.cfg.DataId)

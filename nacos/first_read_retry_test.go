@@ -146,26 +146,46 @@ func TestLoadAndMerge_FirstReadRetryDisabled(t *testing.T) {
 	}
 }
 
-// TestConfigSource_Read_FirstReadRetries：ConfigSource.Read 与 LoadAndMerge
-// 共用同一重试路径（口径同源）。
-func TestConfigSource_Read_FirstReadRetries(t *testing.T) {
+// TestConfigSource_Read_SingleShotNoRetry：读面是**按次读**，失败语义归调用方
+// ——Read 只调一次 GetConfig，失败原样上抛（不被重试掩盖）。
+//
+// ⚠️ 这条用例是「读面不得隐式重试」的**判据有牙齿**的证明：若有人把读面
+// 重新接回首读重试路径，本用例立即变红（calls 会变成 3、err 变成 nil）。
+func TestConfigSource_Read_SingleShotNoRetry(t *testing.T) {
 	var calls int
 	stub := &stubConfigClient{
 		getConfigFunc: func(vo.ConfigParam) (string, error) {
 			calls++
-			if calls == 1 {
-				return "", errors.New("connection refused")
-			}
+			return "", errors.New("connection refused")
+		},
+	}
+	src := NewConfigSource(stub, Bootstrap{DataId: "app.yaml", Group: "G", FirstReadAttempts: 3, FirstReadBackoffSeconds: 1})
+	_, err := src.Read()
+	if err == nil {
+		t.Fatal("读面失败必须原样上抛（不得被重试掩盖）")
+	}
+	if calls != 1 {
+		t.Fatalf("读面只调一次 GetConfig，got %d 次", calls)
+	}
+}
+
+// TestConfigSource_Read_SuccessIsSingleShot：读成功时同样只调一次
+// （读面不因「首读」概念而多发一次请求）。
+func TestConfigSource_Read_SuccessIsSingleShot(t *testing.T) {
+	var calls int
+	stub := &stubConfigClient{
+		getConfigFunc: func(vo.ConfigParam) (string, error) {
+			calls++
 			return "n: 9\n", nil
 		},
 	}
-	src := NewConfigSource(stub, Bootstrap{DataId: "app.yaml", Group: "G", FirstReadAttempts: 2, FirstReadBackoffSeconds: 1})
+	src := NewConfigSource(stub, Bootstrap{DataId: "app.yaml", Group: "G"})
 	content, err := src.Read()
 	if err != nil {
-		t.Fatalf("重试后应成功，得到错误：%v", err)
+		t.Fatalf("读取失败：%v", err)
 	}
-	if calls != 2 {
-		t.Fatalf("调用次数：got %d, want 2", calls)
+	if calls != 1 {
+		t.Fatalf("读面只调一次 GetConfig，got %d 次", calls)
 	}
 	if string(content) != "n: 9\n" {
 		t.Fatalf("内容不符：%q", content)

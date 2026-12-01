@@ -1,6 +1,27 @@
 package nacos
 
-import "github.com/oekit/registry"
+import (
+	"time"
+
+	"github.com/oekit/registry"
+)
+
+// 首读重试的默认参数（registry/nacos）。
+//
+// 为什么默认开启：配置**首读**失败在「Nacos 开了鉴权 + ClusterIP 短暂没有
+// ready 后端」时是常态而非异常——SDK 取配置前必须先 login，此刻 login
+// connection refused ⇒ 拿不到 token ⇒ 后续读取一律 403「user not found」；
+// 又因消费方普遍把 NotLoadCacheAtStart 设成 true（没有本地缓存兜底）⇒
+// **首读失败即永久回落本地配置**：运行时真相源当场失效，而按回落配置建好的
+// 客户端（S3/MinIO 等）不会随后重建。实测多个服务在启动窗口连续命中。
+//
+// 默认关闭等于把这个缺陷留给每一个消费方各自踩一遍——故默认重试。
+const (
+	// DefaultFirstReadAttempts 是配置首读的默认总尝试次数（首读失败后重试 2 次）。
+	DefaultFirstReadAttempts = 3
+	// DefaultFirstReadBackoff 是首读重试的默认退避基数：第 n 次尝试前睡 (n-1)×base。
+	DefaultFirstReadBackoff = 2 * time.Second
+)
 
 // Bootstrap holds Nacos connection bootstrap configuration.
 // Embed this in your service's config struct.
@@ -15,6 +36,37 @@ type Bootstrap struct {
 	Password    string `yaml:"password"`
 	ServiceName string `yaml:"service_name"` // service registration name
 	GrpcPort    uint64 `yaml:"grpc_port"`    // gRPC port override (for NodePort: set to container port 9848)
+
+	// FirstReadAttempts 是配置**首次读取**的最大尝试次数。
+	// 0 = 用 DefaultFirstReadAttempts（3）；负数 = 关闭重试（只读一次）。
+	FirstReadAttempts int `yaml:"first_read_attempts"`
+	// FirstReadBackoffSeconds 是首读重试的退避基数（秒）。
+	// 0 = 用 DefaultFirstReadBackoff（2s）；第 n 次尝试前睡 (n-1)×base。
+	//
+	// 用秒级 int 而非 time.Duration：Bootstrap 由消费方的 yaml 直接反序列化，
+	// yaml.v3 不解析 "2s" → time.Duration，秒级 int 零解析歧义。
+	FirstReadBackoffSeconds int `yaml:"first_read_backoff_seconds"`
+}
+
+// FirstReadAttemptsOrDefault 返回首读的总尝试次数：
+// 负数 = 关闭重试（1 次）；0 = 默认 DefaultFirstReadAttempts；正数 = 显式值。
+func (b Bootstrap) FirstReadAttemptsOrDefault() int {
+	switch {
+	case b.FirstReadAttempts < 0:
+		return 1
+	case b.FirstReadAttempts == 0:
+		return DefaultFirstReadAttempts
+	default:
+		return b.FirstReadAttempts
+	}
+}
+
+// FirstReadBackoffOrDefault 返回首读重试的退避基数（非正值一律回默认）。
+func (b Bootstrap) FirstReadBackoffOrDefault() time.Duration {
+	if b.FirstReadBackoffSeconds <= 0 {
+		return DefaultFirstReadBackoff
+	}
+	return time.Duration(b.FirstReadBackoffSeconds) * time.Second
 }
 
 // GroupOrDefault 返回配置分组（#51）：空值回填 [registry.DefaultGroup]——

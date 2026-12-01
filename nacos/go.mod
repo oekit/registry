@@ -14,7 +14,7 @@ require (
 	github.com/nacos-group/nacos-sdk-go/v2 v2.3.6
 	github.com/oekit/core v0.21.0
 	github.com/oekit/logx v0.14.0
-	github.com/oekit/pkg v0.65.0
+	github.com/oekit/pkg v0.67.0
 	gopkg.in/yaml.v3 v3.0.1
 )
 

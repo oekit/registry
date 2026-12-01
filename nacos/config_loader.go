@@ -129,7 +129,7 @@ func ListenCtx[T any](ctx context.Context, client config_client.IConfigClient, c
 	// 离开才触发 SDK CancelListenConfig）。此前句柄丢弃且成功路径 stop 永不
 	// 关闭：dispatcher goroutine、桥订阅与 SDK 监听全部进程级泄漏，动态
 	// 注册每次泄漏一套，旧 onChange 继续写回运行态。
-	bridge := configbridge.For(client, bridgeHooks(client))
+	bridge := configbridge.For(client, BridgeHooks(client))
 	id, err := bridge.Subscribe(
 		cfg.DataId, cfg.GroupOrDefault(),
 		func(namespace, group, dataId, data string) {

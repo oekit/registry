@@ -86,7 +86,7 @@ func (s *ConfigSource) Watch(ctx context.Context, onChange func()) {
 	// 桥把单槽抬升为多播：与同 client 的 config_loader/ConfigStore 共享
 	// 一张表，句柄互不影响。派发串行（#127）与回调 panic 隔离（#96）由桥
 	// 统一承担（OnPanic 见 bridgeHooks）。
-	bridge := configbridge.For(s.client, bridgeHooks(s.client))
+	bridge := configbridge.For(s.client, BridgeHooks(s.client))
 	id, err := bridge.Subscribe(s.cfg.DataId, s.cfg.GroupOrDefault(),
 		func(namespace, group, dataId, data string) {
 			select {
@@ -127,10 +127,17 @@ func (s *ConfigSource) Watch(ctx context.Context, onChange func()) {
 	}()
 }
 
-// bridgeHooks 为 configClient 构造 configbridge 注入面：nacos 包内的
-// config_source 与 config_loader 以同一 client 共享同一张多播表（跨封装
-// 同 key 不再互杀——registry#177 的 nacos 包闭合点）。
-func bridgeHooks(client config_client.IConfigClient) configbridge.Hooks {
+// BridgeHooks 为 configClient 构造 configbridge 注入面（Listen/Cancel 对
+// IConfigClient SDK 调用、OnPanic 走本包日志面的标准三件套）。
+//
+// 包内消费方：config_source 与 config_loader 以同一 client 共享同一张
+// 多播表（跨封装同 key 不再互杀——registry#177 的 nacos 包闭合点）。
+// 导出面：nacosimpl.ConfigStore 曾持有一份逐字近同的私有 hooks 副本——
+// Listen/Cancel 是对同一 IConfigClient 的同一对 SDK 调用、OnPanic 文案
+// 字段完全一致，纯冗余副本且功能上与 configbridge.For 的按 client 身份
+// 去重语义叠加（同 client 先后不同 hooks 只有首个生效），nacosimpl 随其
+// 地板波迁移到本单源（日志组件名随之归一为 registry/nacos）。
+func BridgeHooks(client config_client.IConfigClient) configbridge.Hooks {
 	return configbridge.Hooks{
 		Listen: func(dataID, group string, onChange configbridge.ChangeFunc) error {
 			return client.ListenConfig(vo.ConfigParam{

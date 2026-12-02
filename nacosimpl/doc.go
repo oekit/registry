@@ -15,6 +15,14 @@
 // import 时必须起别名，否则与 registry/nacos 同时 import 时会「nacos redeclared」。
 // org 内既有消费方一律按 `nacosimpl "github.com/oekit/registry/nacosimpl"` 引入。
 //
+// # 兄弟依赖声明（mt#374）
+//
+// 本包 import registry/nacos（同仓兄弟单元）复用 BridgeHooks 单源
+// （registry#302：Listen/Cancel 是对同一 IConfigClient 的同一对 SDK 调用，
+// 逐字近同副本纯冗余）。两单元同为 nacos-sdk 重依赖嵌套模块——兄弟拖拽
+// 不新增任何第三方权重，属显式设计分层。该例外已在 matrix-tools
+// consumer_probe 的 DECLARED_SIBLING_DEPS 登记并写明理由（声明制，不许静默豁免）。
+//
 //	import nacosimpl "github.com/oekit/registry/nacosimpl"
 //
 //	namingClient, _ := nacos.NewNamingClient(cfg)

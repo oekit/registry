@@ -19,10 +19,10 @@ require (
 	github.com/oekit/core v0.21.0 // indirect
 	github.com/oekit/logx v0.14.0
 	github.com/oekit/registry v0.11.1
-	github.com/oekit/registry/nacos v0.3.1
+	github.com/oekit/registry/nacos v0.3.2
 )
 
-require github.com/oekit/pkg v0.67.0
+require github.com/oekit/pkg v0.68.2
 
 require (
 	github.com/alibabacloud-go/alibabacloud-gateway-pop v0.0.6 // indirect

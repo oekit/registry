@@ -686,6 +686,65 @@ func TestConfigStore_StopListenConfig(t *testing.T) {
 	}
 }
 
+// TestConfigStore_StopListenConfig_ErrorPathRetainsHandle 是第七轮审计
+// Lane-4#1 的回归钉：StopListenConfig 先弹 LIFO 栈顶句柄再走
+// invokeWithCtxErr——摘除失败（SDK Cancel 报错 / ctx 竞速胜出）时句柄必须
+// 压回栈顶。此前出错直接 return：句柄已从栈里消失而订阅仍活着（桥侧
+// Cancel 失败会回滚订阅表项），唯一持有者已忘掉它 ⇒ 无主活订阅永不摘除。
+// 回栈后重试 StopListenConfig 必须能摘掉**同一**订阅：重试会再次弹栈并
+// 触发 SDK Cancel（若句柄丢失，重试走「无订阅幂等 no-op」路径，SDK 侧
+// 永远不会再被调用——本用例的调用序断言正是这条分界线）。
+func TestConfigStore_StopListenConfig_ErrorPathRetainsHandle(t *testing.T) {
+	var mu sync.Mutex
+	var cancelSeq []vo.ConfigParam // fake client 记 Unsubscribe（SDK CancelListenConfig）调用序
+	failCancel := true
+	stub := &stubConfigClient{
+		listenConfigFunc: func(_ vo.ConfigParam) error { return nil },
+		cancelListenConfigFunc: func(p vo.ConfigParam) error {
+			mu.Lock()
+			cancelSeq = append(cancelSeq, p)
+			mu.Unlock()
+			if failCancel {
+				return errors.New("nacos unavailable")
+			}
+			return nil
+		},
+	}
+	cs, _ := NewConfigStore(stub)
+	ctx := context.Background()
+	if err := cs.ListenConfig(ctx, "k", "G", func(string) {}); err != nil {
+		t.Fatalf("ListenConfig: %v", err)
+	}
+
+	// 第一次 Stop：SDK Cancel 失败 ⇒ 必须上抛错误，且句柄回栈（订阅仍活）。
+	if err := cs.StopListenConfig(ctx, "k", "G"); err == nil {
+		t.Fatal("SDK Cancel 失败时 StopListenConfig 必须上抛错误")
+	}
+
+	// 重试 Stop：必须摘掉同一订阅——再次弹出同一句柄并第二次调 SDK Cancel
+	// （修复前句柄已丢，重试是幂等 no-op、SDK Cancel 不会再被调用）。
+	failCancel = false
+	if err := cs.StopListenConfig(ctx, "k", "G"); err != nil {
+		t.Fatalf("错误路径回栈后重试 StopListenConfig 必须成功: %v", err)
+	}
+
+	// 第三次 Stop：订阅已摘空 ⇒ 幂等 no-op，不再触 SDK。
+	if err := cs.StopListenConfig(ctx, "k", "G"); err != nil {
+		t.Fatalf("摘空后 StopListenConfig 应幂等 no-op: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(cancelSeq) != 2 {
+		t.Fatalf("SDK CancelListenConfig 调用次数 = %d, want 2（首次失败 + 重试成功；无多余 no-op 触达）", len(cancelSeq))
+	}
+	for i, p := range cancelSeq {
+		if p.DataId != "k" || p.Group != "G" {
+			t.Errorf("cancelSeq[%d] = %s/%s, want k/G（重试摘的是同一订阅）", i, p.Group, p.DataId)
+		}
+	}
+}
+
 // contains is a small strings.Contains shim.
 func contains(s, sub string) bool {
 	return len(s) >= len(sub) && (s == sub || (len(s) > 0 && len(sub) > 0 && indexOfSub(s, sub) >= 0))

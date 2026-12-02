@@ -1,6 +1,7 @@
 package nacos
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -50,7 +51,7 @@ func TestLoadRemoteConfig_RetriesUntilSuccess(t *testing.T) {
 			return "n: 42\n", nil
 		},
 	}
-	content, err := loadRemoteConfigWithBackoff(stub, Bootstrap{DataId: "app.yaml", Group: "G"}, 0)
+	content, err := loadRemoteConfigWithBackoff(context.Background(), stub, Bootstrap{DataId: "app.yaml", Group: "G"}, 0)
 	if err != nil {
 		t.Fatalf("期望重试后成功，得到错误：%v", err)
 	}
@@ -74,7 +75,7 @@ func TestLoadRemoteConfig_AllAttemptsFail(t *testing.T) {
 			return "", last
 		},
 	}
-	_, err := loadRemoteConfigWithBackoff(stub, Bootstrap{DataId: "app.yaml", Group: "G", FirstReadAttempts: 2}, 0)
+	_, err := loadRemoteConfigWithBackoff(context.Background(), stub, Bootstrap{DataId: "app.yaml", Group: "G", FirstReadAttempts: 2}, 0)
 	if err == nil {
 		t.Fatal("全部失败时必须上抛错误")
 	}
@@ -94,10 +95,41 @@ func TestLoadRemoteConfig_BackoffFormula(t *testing.T) {
 	}
 	base := 20 * time.Millisecond
 	start := time.Now()
-	_, _ = loadRemoteConfigWithBackoff(stub, Bootstrap{DataId: "app.yaml", Group: "G", FirstReadAttempts: 3}, base)
+	_, _ = loadRemoteConfigWithBackoff(context.Background(), stub, Bootstrap{DataId: "app.yaml", Group: "G", FirstReadAttempts: 3}, base)
 	elapsed := time.Since(start)
 	if want := 3 * base; elapsed < want {
 		t.Fatalf("总等待应 >= %v（(n-1)×base 之和），实际 %v", want, elapsed)
+	}
+}
+
+// TestLoadRemoteConfig_BackoffInterruptedByCtx 是第七轮审计 Lane-4#3 的
+// 回归钉：首读退避此前是裸 time.Sleep、无 ctx 中断面——调用方的取消/超时
+// 预算要等睡满整段才被感知（矩阵口径 timex.SleepContext 收编，httpx#236/
+// network sshx#244 先例）。首读失败后取消 ctx ⇒ 退避等待立即被打断：
+// 上抛 context.Canceled、不再睡满剩余退避、也不得再发起下一次 GetConfig。
+func TestLoadRemoteConfig_BackoffInterruptedByCtx(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var calls int
+	stub := &stubConfigClient{
+		getConfigFunc: func(vo.ConfigParam) (string, error) {
+			calls++
+			cancel() // 首次读失败即取消 ctx：第 2 次尝试前的退避必须被打断
+			return "", errors.New("boom")
+		},
+	}
+	base := 500 * time.Millisecond
+	start := time.Now()
+	_, err := loadRemoteConfigWithBackoff(ctx, stub, Bootstrap{DataId: "app.yaml", Group: "G", FirstReadAttempts: 3}, base)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("退避被 ctx 打断必须上抛 context.Canceled, got %v", err)
+	}
+	if elapsed := time.Since(start); elapsed >= base {
+		t.Fatalf("取消后必须立即返回而非睡满退避（第 2 次尝试前应睡 %v）: elapsed=%v", base, elapsed)
+	}
+	if calls != 1 {
+		t.Fatalf("ctx 取消后不得再发起 GetConfig, calls=%d, want 1", calls)
 	}
 }
 
@@ -116,7 +148,7 @@ func TestLoadAndMerge_FirstReadRetriesThenSucceeds(t *testing.T) {
 	}
 	cfg := Bootstrap{DataId: "app.yaml", Group: "G", FirstReadAttempts: 2, FirstReadBackoffSeconds: 1}
 	var local hotCfg
-	if err := LoadAndMerge(stub, cfg, &local); err != nil {
+	if err := LoadAndMerge(context.Background(), stub, cfg, &local); err != nil {
 		t.Fatalf("重试后应成功，得到错误：%v", err)
 	}
 	if calls != 2 {
@@ -138,7 +170,7 @@ func TestLoadAndMerge_FirstReadRetryDisabled(t *testing.T) {
 	}
 	cfg := Bootstrap{DataId: "app.yaml", Group: "G", FirstReadAttempts: -1}
 	var local hotCfg
-	if err := LoadAndMerge(stub, cfg, &local); err == nil {
+	if err := LoadAndMerge(context.Background(), stub, cfg, &local); err == nil {
 		t.Fatal("首读失败必须上抛错误")
 	}
 	if calls != 1 {

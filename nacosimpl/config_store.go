@@ -129,6 +129,11 @@ func (s *ConfigStore) ListenConfig(ctx context.Context, dataID, group string, on
 //
 // ctx 语义（#143）：与 [ConfigStore.GetConfig] 相同——竞速兜底，ctx 已取消/
 // 超时快速失败，不再等待取消调用。
+//
+// 摘除失败（返回 error）时句柄压回栈顶（第七轮审计 Lane-4#1）：此时订阅
+// 仍活着（桥侧 Cancel 失败会回滚订阅表项），句柄若不回栈则成为无主活订阅
+// ——唯一持有者已忘掉它，重试也无从摘除。压回后重试本方法仍弹出同一句柄；
+// ctx 竞速胜出时底层取消已在后台完成，重试经桥的句柄幂等安全收敛。
 func (s *ConfigStore) StopListenConfig(ctx context.Context, dataID, group string) error {
 	// ctx 预检（#143 口径）：即使本封装无订阅（no-op 路径），pre-canceled
 	// 也保持快速失败——与 ListenConfig 的入口预检对称。
@@ -156,6 +161,15 @@ func (s *ConfigStore) StopListenConfig(ctx context.Context, dataID, group string
 	if err := invokeWithCtxErr(ctx, func() error {
 		return s.bridge.Unsubscribe(dataID, group, id)
 	}); err != nil {
+		// 第七轮审计 Lane-4#1：摘除失败（ctx 竞速胜出或 SDK Cancel 报错）时
+		// 句柄必须压回栈顶——此前直接 return，栈里已无此句柄而订阅仍活
+		// （桥的 Unsubscribe 在 Cancel 失败时会回滚本地表项），唯一持有者
+		// 已忘掉它 ⇒ 无主活订阅永不摘除。压回后重试 StopListenConfig 仍能
+		// 弹出同一句柄完成摘除；桥侧 Unsubscribe 按句柄幂等（重复摘除返回
+		// nil），LIFO 顺序不承载契约，句柄回到栈顶即可。
+		s.hMu.Lock()
+		s.handles[k] = append(s.handles[k], id)
+		s.hMu.Unlock()
 		return wrapErr("stop listen config", dataID+"/"+group, err)
 	}
 	return nil

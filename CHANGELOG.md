@@ -1,3 +1,7 @@
+## [nacosimpl/v0.3.2] — 2026-12-05
+
+- fix: 第七轮审计 Lane-4 四条（#323）——句柄回栈（注册失败不再泄漏句柄）/Watch 收尾护栏/退避可中断/桥表项回收（Delete 后 bridge 表项释放）；行为按审计契约收敛，无签名变化。
+
 ## [nacos/v0.4.0] — 2026-12-05
 
 - **BREAKING**：`LoadAndMerge` 增加 `ctx context.Context` 首参（registry#319）——配置**首读**退避重试（首读失败不再永久回落本地配置），重试/取消跟随调用方 ctx；同步收窄：ConfigSource.Read 恢复单次读（退避只在加载面）。调用方迁移：传入启动 ctx（`nacos.LoadAndMerge(ctx, client, cfg.Nacos, &cfg)`）。另随车第七轮审计 Lane-4 修复：句柄回栈/Watch 收尾护栏/退避可中断/桥表项回收（#323）。

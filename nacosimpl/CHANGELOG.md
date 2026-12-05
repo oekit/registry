@@ -3,6 +3,10 @@
 由 oekit/registry v0.5.0 拆分而来（Nacos SPI 实现独立成模块——nacos-sdk 重依赖
 隔离在此，registry 根仓回归零第三方依赖）。
 
+## [v0.3.2] — 2026-12-05
+
+- 随本次 train 一并发布（只发嵌套模块，父模块本次不发版）
+
 ## [nacosimpl/v0.3.1] — 2026-12-01
 
 - refactor: configbridge.Hooks 三闭包副本退役 → registry/nacos.BridgeHooks 单源（2026-12-01 通信族审计条目 6，registry#302/#307）——观测面注记：config panic 日志组件名归一 registry/nacos；instancewatcher 深拷贝面同仓随 registry v0.11.1。concurrency 地板随迁 v0.43.0

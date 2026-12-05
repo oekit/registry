@@ -22,7 +22,7 @@ require (
 	github.com/oekit/registry/nacos v0.4.0
 )
 
-require github.com/oekit/pkg v0.70.0
+require github.com/oekit/pkg v0.70.1
 
 require (
 	github.com/alibabacloud-go/alibabacloud-gateway-pop v0.0.6 // indirect

@@ -20,7 +20,7 @@ require (
 
 require (
 	github.com/oekit/concurrency v0.43.1
-	github.com/oekit/registry v0.11.2
+	github.com/oekit/registry v0.11.3
 )
 
 require (

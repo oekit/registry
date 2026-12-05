@@ -1,3 +1,7 @@
+## [nacos/v0.4.0] — 2026-12-05
+
+- **BREAKING**：`LoadAndMerge` 增加 `ctx context.Context` 首参（registry#319）——配置**首读**退避重试（首读失败不再永久回落本地配置），重试/取消跟随调用方 ctx；同步收窄：ConfigSource.Read 恢复单次读（退避只在加载面）。调用方迁移：传入启动 ctx（`nacos.LoadAndMerge(ctx, client, cfg.Nacos, &cfg)`）。另随车第七轮审计 Lane-4 修复：句柄回栈/Watch 收尾护栏/退避可中断/桥表项回收（#323）。
+
 ## [v0.11.1] — 2026-12-01
 
 - refactor: 消费面随 v0.11.0/v0.3.0 迁移单源（2026-12-01 审计·通信族条目）+ pkg 地板 v0.67.0 随迁（tag 快照 CHANGELOG 回填：本版段在打 tag 时漏写，按 matrix-tools #151 先例补记——tag 快照不可动，本段落 main 供审计核验）。

@@ -3,6 +3,10 @@
 由 oekit/registry v0.5.0 拆分而来（Nacos 客户端门面独立成模块——nacos-sdk 重依赖
 隔离在此，registry 根仓回归零第三方依赖）。
 
+## [v0.4.0] — 2026-12-05
+
+- 随本次 train 一并发布（只发嵌套模块，父模块本次不发版）
+
 ## [v0.3.2] — 2026-12-02
 
 - fix(nacos): 首读退避重试**收窄到配置加载面**——ConfigSource.Read 恢复单次读（registry#319）——v0.3.1 把重试同时铺到了「配置加载」面（LoadAndMerge）与「按次读」面（ConfigSource.Read），后者是**越界**：读面每次变更通知都会再读一次，且**失败语义归调用方**（core/config watcher 自己报错；kitex 治理层要立刻看到读失败才记降级态 + 后台退避重试）。上游在读面内隐式重试 ⇒ 失败信号被重试吞掉 ⇒ 调用方看不到「读失败」，降级态永不出现（kitex 实测：首拉失败被重试掩盖 ⇒ 降级态缺失，治理面门禁变红）。修法：Read 恢复 v0.3.0 的单次读语义（GetConfig 调一次、失败原样上抛），重试只保留在 LoadAndMerge（配置加载面：启动期一次性读取并与本地配置合并，那里「读失败即永久回落本地配置」，重试才有语义）。Bootstrap 的 FirstReadAttempts / FirstReadBackoffSeconds 口径同步收窄到加载面（字段与 yaml tag 不变，语义范围收窄）。判据：新增两条用例钉住「读面只调一次 GetConfig、失败原样上抛」（变异自证：把读面重新接回首读重试路径 ⇒ 用例立即变红）

@@ -182,12 +182,19 @@ func hostIsUnspecified(host string) bool {
 // nonRoutableHost 判定 IP 是否不可跨节点路由（#157）：链路本地单播
 // （169.254/16 含云元数据端点 169.254.169.254、fe80::/10）、组播
 // （224/4、ff00::/8）、受限广播（255.255.255.255）、this-network
-// （0.0.0.0/8 段）。判据与同生态 core/network IsPublicIP、pkg/urlguard
-// 出站阻断清单同源（netip 已有现成方法，广播/this-network 两段 netip 无
-// 现成判据、按 urlguard 段清单判）；私网（RFC1918/ULA）不在此列——注册
-// 面必须放行私网地址（VPC 内可拨）。
+// （0.0.0.0/8 段）。
+//
+// 与 pkg/urlguard 阻断清单的关系是**子集派生**而非整表同源（R8 审计裁决）：
+// 本函数只判「跨节点不可路由」四类，是 urlguard.IsBlockedIP 的子集——
+// 后者额外阻断私网（RFC1918/ULA，注册面必须放行：VPC 内可拨）以及
+// CGNAT(100.64/10)、TEST-NET/文档段/基准段、240/4、IPv6 文档段等
+// 「可路由但不该当出站目标」的段。这些差异是**有意的面差**（注册面 vs
+// 出站面），不是漂移；差分由 netutil_specialranges_test.go 的白名单表钉住
+// （不变量：本函数 true ⇒ urlguard 必 true）。新增/调整网段时两侧需一起看。
 func nonRoutableHost(ip netip.Addr) bool {
-	if ip.IsLinkLocalUnicast() || ip.IsMulticast() {
+	// loopback / unspecified 必须显式判：netip 的 IsLinkLocalUnicast 不含
+	// 127/8、::1、::（R8 差分测试抓到的漏判——注册面曾把回环地址当可路由）。
+	if ip.IsLinkLocalUnicast() || ip.IsMulticast() || ip.IsLoopback() || ip.IsUnspecified() {
 		return true
 	}
 	// Is4 段判据（广播/this-network）对 Is4In6 形态（::ffff:x.y.z.w）恒 false，

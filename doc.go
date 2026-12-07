@@ -47,4 +47,6 @@
 //	    log.Fatal(err)
 //	}
 //	instances, err := disc.Discover(ctx, "user-service")
+//
+// 生命周期: Stable
 package registry

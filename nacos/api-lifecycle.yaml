@@ -1,0 +1,39 @@
+# registry/nacos API 生命周期清单（嵌套模块）
+#
+# 本模块是**独立模块**（module github.com/oekit/registry/nacos，自带 go.mod 与
+# nacos/vX.Y.Z tag 线），因此**独立成册**：父模块 registry 的 api-lifecycle.yaml
+# 不登记本模块的包。双面设计与父清单同源：
+#   1. 清单里登记的每个包，其 package doc 的「// 生命周期: <级别>」必须与本清单
+#      level 一致；
+#   2. 清单必须覆盖本模块全部生产包（新增包不登记 = 门禁红）；
+#   3. Deprecated 条目必须给 replacement 且符号真实存在。
+#
+# 判据脚本住治理仓 matrix-tools（本仓只留声明面：清单 + 包注释 + docs/api-compat.md），
+# 消费方依赖图不受影响。
+#
+# 字段口径：
+#   - pkg：包路径（相对**本模块**根；根包写作 "."）。
+#   - level：Experimental / Stable / Deprecated 三档。
+#   - since：当前级别承诺自**本模块版本线**的哪一版起生效（写作 vX.Y.Z，不带
+#     nacos/ 前缀——门禁只认 vX.Y.Z 形态）。
+#   - reason：定级理由，必填。
+#
+# 「实测消费方」口径：oekit 工作区内除 registry 自身外的全部 git 仓，逐仓扫
+# HEAD 源码里 github.com/oekit/registry/nacos 的 import（生产与 _test.go 分列）；
+# 计数单位 = 消费方仓数 + import 文件数。
+#
+# since 依据（可复算）：本模块自 nacos/v0.1.0 拆分首发（commit 6009783，2026-10-21）；
+# 此后有两次已公告的导出面 breaking——v0.3.0/train 删 Deprecated 入口 Listen[T]
+# （迁移到 ListenCtx）、v0.4.0 LoadAndMerge 增 ctx 首参（迁移写法见 CHANGELOG）。
+# 当前导出面以 v0.4.0 为收口点（v0.4.0..HEAD 导出声明零变化），故 since 记 v0.4.0。
+
+version: 1
+
+packages:
+  - pkg: .
+    level: Stable
+    since: v0.4.0
+    reason: Nacos 配置源 / 客户端门面根包（Bootstrap、NewNamingClient/NewConfigClient、LoadAndMerge/ListenCtx、ConfigSource、BridgeHooks），模块自 nacos/v0.1.0 拆分首发。实测消费方 6 个仓：生产 4 仓 5 个 import 文件 + 测试 4 仓 9 个测试 import 文件（bootstrap 1+6、kitex-examples 2、nns 1+1、kitex 1、hertz 0+1、nns-endpoint 0+1）——bootstrap/nacos 与 nns 的默认 Nacos 接线直接以本包为契约。近几个 minor 的 breaking 均已公告收口：v0.3.0/train 删 Deprecated 入口 Listen[T]（0 生产调用方，迁移 ListenCtx）、v0.4.0 LoadAndMerge 增 ctx 首参（配置首读退避重试，CHANGELOG 给出调用方迁移写法）；v0.4.0 之后导出面零变化。判据面已定型，承诺自 v0.4.0 起。
+
+# 本波无 Deprecated 包，也无已标 // Deprecated: 的导出符号——symbols 段留空。
+symbols:

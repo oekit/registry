@@ -66,4 +66,6 @@
 //   - DataId: 配置 DataId
 //   - Username/Password: 认证信息
 //   - ServiceName: 服务注册名称
+//
+// 生命周期: Stable
 package nacos

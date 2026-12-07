@@ -1,0 +1,85 @@
+# registry API 生命周期清单（根模块）
+#
+# 双面设计（口径与 pkg / logx / core / bootstrap 的 api-lifecycle.yaml 同源，
+# 但**独立成册**）：本文件既是「声明面」（每个生产包的稳定性分级 + 定级理由，
+# 供消费方与 AI 对齐），也是「可执行面」（由 matrix-tools 的门禁脚本逐条校验，
+# 违反即红）。
+#
+#   1. 清单里登记的每个包，其**包注释标记**必须与本清单的 level 一致——
+#      「文档里写了但代码里没改」的漂移在门禁处变红；
+#   2. 清单必须覆盖**全部生产包**（新增包不登记 = 门禁报「未登记」）；
+#   3. Deprecated 条目必须给 replacement（完整符号路径），且该符号必须真实存在。
+#
+# 为什么清单住本仓、门禁住 matrix-tools：判定逻辑放治理仓（matrix-tools），
+# 本仓只留声明面（清单 + 包注释标记 + docs/api-compat.md），消费方依赖图不受
+# 影响。这是 oekit/oekit 的 BOM 门禁同一套范式：
+# 「判据脚本住在治理仓，本仓只有产物」。
+#
+# 分级判定规则（什么算 breaking，全文见 docs/api-compat.md）：
+#
+#   breaking = 改已有导出符号的签名 / 改可观测语义 / 改默认值 / 删导出符号。
+#   - Experimental：可随时改、删、拆，不承诺任何兼容；升级风险自负。
+#   - Stable：**同一 minor 线内**只允许 additive（新增导出符号、新增方法且给
+#     零值默认实现、新增错误值）；跨 minor 需要破坏性变更时，先走降级流程
+#     （降为 Experimental + 公告）再改——**降级是承诺的兑现方式**，不是违约。
+#   - Deprecated：本身仍按 Stable 兼容，但必须给替代符号与迁移路径；
+#     删除只发生在 minor 版本边界，且 CHANGELOG 必须带 BREAKING 段。
+#
+# 字段口径：
+#   - pkg：包路径（相对模块根；根包写作 "."；嵌套包用 / 分隔）。
+#   - level：三档级别之一，必须与该包 package doc 的「// 生命周期: <级别>」一致。
+#   - since：**当前级别**的承诺自哪一版起生效（本仓按「包文件最早出现的已发布
+#     顶层 tag」取：git log --diff-filter=A -- <包目录> + git tag --contains <sha>；
+#     若此后有已公告的 breaking，取最后一次 breaking 之后的首个已发布版本；
+#     复算方法见 docs/api-compat.md）。
+#   - reason：定级理由，每条必填——定级是一份承诺，没有理由的承诺无从复核。
+#
+# 纪律：
+#   - 新增生产包 ⇒ 本清单同步登记 + 包注释打标记；
+#   - **定级不靠拍脑袋**：逐包核「实测下游消费方 + 历史 breaking 次数」两把尺，
+#     消费方为零且无承诺的包一律 Experimental——「已上架待取货」的件先标明不
+#     承诺兼容，有下游接手时再转 Stable。
+#
+# ★ 嵌套模块 nacos / nacosimpl **不在本清单里**：它们各有自己的 go.mod、自己的
+#   module 路径（github.com/oekit/registry/nacos、.../nacosimpl）、自己的 tag 线
+#   （nacos/vX.Y.Z、nacosimpl/vX.Y.Z）⇒ 它们是**独立模块**，各自独立成册
+#   （各自目录下有一份 api-lifecycle.yaml）。Go 的嵌套模块规则决定了父模块的
+#   import 图里根本到不了它们——登记进父模块等于给不属于本模块的 import 路径
+#   写兼容承诺。
+#
+# 「实测消费方」的口径（可复算）：
+#   候选集 = oekit 工作区（矩阵各仓的公共父目录）里除 registry 自身外的全部
+#   git 仓；逐仓扫 HEAD 源码里 github.com/oekit/registry 及其子包的 import
+#   （生产 import 与 _test.go 分列；oekit/matrix.go 的元数据字符串不算 import）
+#   ⇒ 包级消费面；计数单位是「消费方仓数」+「import 文件数」。同仓嵌套模块
+#   （nacos/nacosimpl）对 configbridge 的消费属于模块边界内自用，不计外部下游。
+
+version: 1
+
+packages:
+  # ── Stable（3 个）：有真实下游 + 判据面已定型 ──
+  - pkg: .
+    level: Stable
+    since: v0.4.0
+    reason: 根包 = provider 无关的注册发现 SPI（Instance/Registrar/Discoverer/Subscriber/ConfigStore + RegInfo/InfoFrom/ParseAddr/CloneInstances + Err* 哨兵），v0.4.0 随 SPI 提升至模块根（import 路径定为 github.com/oekit/registry）。实测消费方 8 个仓：生产 8 仓 30 个 import 文件 + 测试 8 仓 66 个测试 import 文件（nns 9+26、hertz 6+6、etcdx 5+10、kitex 4+7、bootstrap 2+3、nns-endpoint 2+7、httpx 1+6、middleware 1+1）——本仓消费面最大的包。近几个 minor（v0.5→v0.11）无导出签名 BREAKING：v0.7.0 导出 DefaultGroup/DefaultInstanceWeight、v0.9.0 根包零改动（同 train 的 BREAKING 在嵌套模块 nacos）、v0.11.0 新增 CloneInstances，均 additive；最后一次 breaking 是 v0.4.0 的 SPI 提升（导入路径变更 + 删 Instance.GetWeight，CHANGELOG 已公告迁移）。判据面已定型，承诺自 v0.4.0 起。
+  - pkg: instancewatcher
+    level: Stable
+    since: v0.8.0
+    reason: 框架无关的实例轮询 watcher（InstanceWatcher/InstanceEvent/EventType + WatchOption 族），v0.8.0 整段自 hertz/nns/health.go 迁入（#319），类型名与行为不变、hertz/nns 保留 re-export 薄壳。实测消费方 1 个仓：hertz 1 个生产 import 文件 + 1 个测试文件（health.go / health_reexport_test.go）——迁入即带真实生产下游，不是零消费预投放件。导出面自 v0.8.0 只增不改：DefaultDiscoverTimeout / WithDiscoverTimeout 为 additive；v0.8.3 修 WithDiscoverTimeout 每轮 Discover 独立预算（行为向文档已声明语义收敛，无签名变化）。判据面已定型，承诺自 v0.8.0 起。
+  - pkg: sdbridge
+    level: Stable
+    since: v0.4.0
+    reason: 服务发现适配器的框架无关共享核心（拉取+校验+错误包装骨架 / 注册预算 / 端点与权重帮助），v0.4.0 随 SPI 提升至模块根（registry/registry/sdbridge → registry/sdbridge，代码零逻辑变化）。实测消费方 5 个仓：生产 11 个 import 文件 + 测试 2 个（hertz 4+1、kitex 4、httpx 1、nns 1+1、nns-endpoint 1）——hertz/kitex 四 adapter 与 nns/httpx 的共用契约。导出面自 v0.4.0 只增不改：v0.8.0 新增 RegisterWithBudget/DeregisterWithBudget/InstanceEndpoint/WeightOrDefault/EnsureNotNil，v0.10.0 新增 ResolveServiceName/ApplyRegistrar，全部 additive，无签名破坏。判据面已定型，承诺自 v0.4.0 起。
+
+  # ── Experimental（2 个）：零外部消费 / 测试辅助套件，不承诺兼容 ──
+  - pkg: configbridge
+    level: Experimental
+    since: v0.6.0
+    reason: 配置监听多播桥（nacos-sdk ListenConfig 单槽语义抬升为多播的注入面：Bridge/Subscribe/Unsubscribe + Hooks 三闭包），v0.6.0 随 #177 立包。实测外部消费方 0 个仓——唯一消费面是同仓嵌套模块 nacos/nacosimpl（模块边界内自用，不计外部下游）。接口面仍在按审计契约收敛：v0.8.3 Cancel 失败回滚 + Remove 入口、v0.11.2 桥表项回收/句柄回栈/退避可中断（均无签名变化，但尚未经第二个外部实现验证）⇒ 按「消费方为零 / 演进中」规则定级 Experimental，待外部下游接手或接口面冻结后再评估晋升。
+  - pkg: registrymocks
+    level: Experimental
+    since: v0.1.0
+    reason: registry 四接口（Registrar/Discoverer/Subscriber/ConfigStore）的统一 mock 测试套件（自 ekit internal 拆出、v0.1.0 起发布）。实测生产消费方 0 个仓；测试消费方 3 个仓 31 个测试 import 文件（nns 22、kitex 5、hertz 4）——只被 _test.go 引用，是测试辅助件。套件随下游测试场景扩展（v0.5.17 补 SPI 契约派发与 SetXxx 锁内注入口），接口面仍在长；按 cachetest 口径「测试件不必背兼容承诺」定级 Experimental。
+
+# 本波无 Deprecated 包，也无已标 // Deprecated: 的导出符号——symbols 段留空。
+symbols:

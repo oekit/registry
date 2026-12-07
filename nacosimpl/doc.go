@@ -46,4 +46,6 @@
 //	}
 //
 // 所有实现均满足并发安全要求（底层 SDK client 自身并发安全）。
+//
+// 生命周期: Stable
 package nacos

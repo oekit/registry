@@ -25,15 +25,16 @@
 # since 依据（可复算）：本模块自 nacos/v0.1.0 拆分首发（commit 6009783，2026-10-21）；
 # 此后有两次已公告的导出面 breaking——v0.3.0/train 删 Deprecated 入口 Listen[T]
 # （迁移到 ListenCtx）、v0.4.0 LoadAndMerge 增 ctx 首参（迁移写法见 CHANGELOG）。
-# 当前导出面以 v0.4.0 为收口点（v0.4.0..HEAD 导出声明零变化），故 since 记 v0.4.0。
+# 当前导出面以 v0.4.0 为收口点（v0.4.0..HEAD 导出声明零变化）；按「承诺自最后 breaking
+# 的下一发布版起算」口径，since 记 v0.5.0（v0.5.0 尚未发布——承诺自该版携带本清单时生效）。
 
 version: 1
 
 packages:
   - pkg: .
     level: Stable
-    since: v0.4.0
-    reason: Nacos 配置源 / 客户端门面根包（Bootstrap、NewNamingClient/NewConfigClient、LoadAndMerge/ListenCtx、ConfigSource、BridgeHooks），模块自 nacos/v0.1.0 拆分首发。实测消费方 6 个仓：生产 4 仓 5 个 import 文件 + 测试 4 仓 9 个测试 import 文件（bootstrap 1+6、kitex-examples 2、nns 1+1、kitex 1、hertz 0+1、nns-endpoint 0+1）——bootstrap/nacos 与 nns 的默认 Nacos 接线直接以本包为契约。近几个 minor 的 breaking 均已公告收口：v0.3.0/train 删 Deprecated 入口 Listen[T]（0 生产调用方，迁移 ListenCtx）、v0.4.0 LoadAndMerge 增 ctx 首参（配置首读退避重试，CHANGELOG 给出调用方迁移写法）；v0.4.0 之后导出面零变化。判据面已定型，承诺自 v0.4.0 起。
+    since: v0.5.0
+    reason: Nacos 配置源 / 客户端门面根包（Bootstrap、NewNamingClient/NewConfigClient、LoadAndMerge/ListenCtx、ConfigSource、BridgeHooks），模块自 nacos/v0.1.0 拆分首发。实测消费方 6 个仓：生产 4 仓 5 个 import 文件 + 测试 4 仓 9 个测试 import 文件（bootstrap 1+6、kitex-examples 2、nns 1+1、kitex 1、hertz 0+1、nns-endpoint 0+1）——bootstrap/nacos 与 nns 的默认 Nacos 接线直接以本包为契约。近几个 minor 的 breaking 均已公告收口：v0.3.0/train 删 Deprecated 入口 Listen[T]（0 生产调用方，迁移 ListenCtx）、v0.4.0 LoadAndMerge 增 ctx 首参（配置首读退避重试，CHANGELOG 给出调用方迁移写法）；v0.4.0 之后导出面零变化。判据面已定型，承诺自 v0.5.0（最后 breaking v0.4.0 的下一发布版）起。
 
 # 本波无 Deprecated 包，也无已标 // Deprecated: 的导出符号——symbols 段留空。
 symbols:

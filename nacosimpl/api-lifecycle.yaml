@@ -26,15 +26,16 @@
 # 2026-10-21）；导出面最后一次 breaking 是 nacosimpl/v0.2.0 删除纯转发导出
 # GetPodIP（registry#139，0 调用方，CHANGELOG 已公告；注册地址改走
 # registry.ParseAddr/InfoFrom）。v0.2.0→v0.3.2 全部为修复或 additive
-# （LastErrFor/LastPushFor/ErrInvalidPort 等），导出面无再破坏，故 since 记 v0.2.0。
+# （LastErrFor/LastPushFor/ErrInvalidPort 等），导出面无再破坏；按「承诺自最后 breaking
+# 的下一发布版起算」口径，since 记 v0.3.0。
 
 version: 1
 
 packages:
   - pkg: .
     level: Stable
-    since: v0.2.0
-    reason: 基于 nacos-sdk 的注册发现 SPI 实现根包（NewRegistrar/NewDiscoverer/NewSubscriber/NewConfigStore + Option 族 + ErrInvalidPort），把 naming_client/config_client 适配为 registry 接口。实测消费方 2 个仓：生产 3 个 import 文件（kitex-examples 2、nns 1），测试 0——nns/nacos 的默认实现接线是真实生产下游（非示例仓单一消费）。导出面最后一次 breaking 是 nacosimpl/v0.2.0 删 GetPodIP 纯转发导出（0 调用方、已公告）；v0.2.0→v0.3.2 全部为修复或 additive（LastErrFor/LastPushFor/ErrInvalidPort/ctx 纪律对齐等），v0.3.2 明确「无签名变化」。判据面已定型，承诺自 v0.2.0 起。
+    since: v0.3.0
+    reason: 基于 nacos-sdk 的注册发现 SPI 实现根包（NewRegistrar/NewDiscoverer/NewSubscriber/NewConfigStore + Option 族 + ErrInvalidPort），把 naming_client/config_client 适配为 registry 接口。实测消费方 2 个仓：生产 3 个 import 文件（kitex-examples 2、nns 1），测试 0——nns/nacos 的默认实现接线是真实生产下游（非示例仓单一消费）。导出面最后一次 breaking 是 nacosimpl/v0.2.0 删 GetPodIP 纯转发导出（0 调用方、已公告）；v0.2.0→v0.3.2 全部为修复或 additive（LastErrFor/LastPushFor/ErrInvalidPort/ctx 纪律对齐等），v0.3.2 明确「无签名变化」。判据面已定型，承诺自 v0.3.0（最后 breaking v0.2.0 的下一发布版）起。
 
 # 本波无 Deprecated 包，也无已标 // Deprecated: 的导出符号——symbols 段留空。
 symbols:

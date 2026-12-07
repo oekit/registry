@@ -14,12 +14,12 @@ require (
 	github.com/nacos-group/nacos-sdk-go/v2 v2.3.6
 	github.com/oekit/core v0.22.0
 	github.com/oekit/logx v0.15.0
-	github.com/oekit/pkg v0.71.0
+	github.com/oekit/pkg v0.72.0
 	gopkg.in/yaml.v3 v3.0.1
 )
 
 require (
-	github.com/oekit/concurrency v0.43.2
+	github.com/oekit/concurrency v0.44.0
 	github.com/oekit/registry v0.11.3
 )
 

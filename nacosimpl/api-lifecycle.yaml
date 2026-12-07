@@ -1,0 +1,40 @@
+# registry/nacosimpl API 生命周期清单（嵌套模块）
+#
+# 本模块是**独立模块**（module github.com/oekit/registry/nacosimpl，自带 go.mod 与
+# nacosimpl/vX.Y.Z tag 线），因此**独立成册**：父模块 registry 的 api-lifecycle.yaml
+# 不登记本模块的包（本模块依赖父仓接口，隔离方向父←子）。
+#
+#   1. 清单里登记的每个包，其 package doc 的「// 生命周期: <级别>」必须与本清单
+#      level 一致；
+#   2. 清单必须覆盖本模块全部生产包（新增包不登记 = 门禁红）；
+#   3. Deprecated 条目必须给 replacement 且符号真实存在。
+#
+# 判据脚本住治理仓 matrix-tools（本仓只留声明面：清单 + 包注释 + docs/api-compat.md）。
+#
+# 字段口径：
+#   - pkg：包路径（相对**本模块**根；根包写作 "."）。
+#   - level：Experimental / Stable / Deprecated 三档。
+#   - since：当前级别承诺自**本模块版本线**的哪一版起生效（写作 vX.Y.Z，不带
+#     nacosimpl/ 前缀——门禁只认 vX.Y.Z 形态）。
+#   - reason：定级理由，必填。
+#
+# 「实测消费方」口径：oekit 工作区内除 registry 自身外的全部 git 仓，逐仓扫
+# HEAD 源码里 github.com/oekit/registry/nacosimpl 的 import（生产与 _test.go 分列）；
+# 计数单位 = 消费方仓数 + import 文件数。
+#
+# since 依据（可复算）：本模块自 nacosimpl/v0.1.0 拆分首发（commit 6009783，
+# 2026-10-21）；导出面最后一次 breaking 是 nacosimpl/v0.2.0 删除纯转发导出
+# GetPodIP（registry#139，0 调用方，CHANGELOG 已公告；注册地址改走
+# registry.ParseAddr/InfoFrom）。v0.2.0→v0.3.2 全部为修复或 additive
+# （LastErrFor/LastPushFor/ErrInvalidPort 等），导出面无再破坏，故 since 记 v0.2.0。
+
+version: 1
+
+packages:
+  - pkg: .
+    level: Stable
+    since: v0.2.0
+    reason: 基于 nacos-sdk 的注册发现 SPI 实现根包（NewRegistrar/NewDiscoverer/NewSubscriber/NewConfigStore + Option 族 + ErrInvalidPort），把 naming_client/config_client 适配为 registry 接口。实测消费方 2 个仓：生产 3 个 import 文件（kitex-examples 2、nns 1），测试 0——nns/nacos 的默认实现接线是真实生产下游（非示例仓单一消费）。导出面最后一次 breaking 是 nacosimpl/v0.2.0 删 GetPodIP 纯转发导出（0 调用方、已公告）；v0.2.0→v0.3.2 全部为修复或 additive（LastErrFor/LastPushFor/ErrInvalidPort/ctx 纪律对齐等），v0.3.2 明确「无签名变化」。判据面已定型，承诺自 v0.2.0 起。
+
+# 本波无 Deprecated 包，也无已标 // Deprecated: 的导出符号——symbols 段留空。
+symbols:

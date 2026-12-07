@@ -27,4 +27,6 @@
 //
 //	sdbridge.EnsureNotNil(reg, "hertz: NewRegistry", "registrar") // 构造期 fail-fast
 //	err = sdbridge.RegisterWithBudget(ctx, reg, inst, 0)          // 缺省 3s 预算
+//
+// 生命周期: Stable
 package sdbridge

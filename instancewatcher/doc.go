@@ -32,4 +32,6 @@
 //	)
 //	go w.Start(ctx)
 //	defer w.Stop()
+//
+// 生命周期: Stable
 package instancewatcher

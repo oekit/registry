@@ -19,6 +19,8 @@
 // 派发口径（与 etcdx ConfigStore 对齐）：
 //   - 同一桥的回调**串行执行**（不会并发调用 onChange），快速连更按到达序投递；
 //   - 单个订阅者的 panic 就地隔离（不影响同 key 其他订阅者，进程存活）。
+//
+// 生命周期: Experimental
 package configbridge
 
 import (

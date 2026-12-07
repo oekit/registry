@@ -16,4 +16,6 @@
 //   - 零值可用（#150）：结构体字面量构造（&Xxx{Err: ...}）后各方法可直接
 //     调用——内部 map 字段在首次写入时惰性初始化，不会出现
 //     「assignment to entry in nil map」这种不指向本包的 runtime panic
+//
+// 生命周期: Experimental
 package registrymocks

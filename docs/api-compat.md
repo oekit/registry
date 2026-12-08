@@ -1,5 +1,7 @@
 # API 兼容口径
 
+> **口径单源**：三档分级、breaking 定义、`since` 复算公式、嵌套模块边界与 `symbols` `remove` 纪律统一见 [`oekit/matrix-tools/docs/api-lifecycle-guide.md`](https://github.com/oekit/matrix-tools/blob/main/docs/api-lifecycle-guide.md)。
+
 本仓按 oekit 的 api-lifecycle 治理清单管理导出面稳定性：各模块的
 `api-lifecycle.yaml` 是声明面，各包 package doc 的 `// 生命周期: <级别>` 标记是
 可执行面，`matrix-tools/scripts/api_lifecycle_gate.py` 在 CI 双向核对「清单 ↔
@@ -28,14 +30,14 @@
 | 根模块 | `sdbridge` | Stable | v0.5.0 | 服务发现适配器共享核心（拉取+校验+错误包装、注册预算、端点/权重帮助） |
 | 根模块 | `configbridge` | Experimental | v0.6.0 | 配置监听多播桥注入面（外部消费方为零，接口仍在收敛） |
 | 根模块 | `registrymocks` | Experimental | v0.1.0 | 四接口统一 mock 测试套件（只被 _test.go 引用） |
-| nacos | `.` | Stable | v0.5.0 | Nacos 配置源 / 客户端门面（Bootstrap、LoadAndMerge/ListenCtx、ConfigSource） |
+| nacos | `.` | Stable | v0.4.1 | Nacos 配置源 / 客户端门面（Bootstrap、LoadAndMerge/ListenCtx、ConfigSource） |
 | nacosimpl | `.` | Stable | v0.3.0 | Nacos SDK 的 Registrar/Discoverer/Subscriber/ConfigStore 实现 |
 
 `since` 的口径 = **当前级别承诺的起点**：最后一次 breaking 的**下一发布版**——
 最后一次 breaking 当版仍含破坏性变更，承诺自其后的第一个发布版起（三份
 `api-lifecycle.yaml` 台账同口径，本表逐条对齐台账；#354 起两者同 PR 改）。
-⚠️ nacos 的 `v0.5.0` **尚未发布**（nacos 线最新 tag 为 `nacos/v0.4.0`）⇒ 承诺
-自**实际携带该清单的发布版**起生效（核对动作见「维护纪律」）。
+`nacos/v0.4.1` 已于 2026-12-08 发布且是首个携带本清单的发布版，nacos 的 `since`
+已由原预填的 `v0.5.0` 回改为 `v0.4.1`。
 
 Stable 承诺覆盖：导出符号的存在性、签名、文档化的可观测语义。不覆盖：未导出
 符号、内部实现、日志/错误文案的逐字措辞（除非 godoc 明确将其声明为契约）。
@@ -73,9 +75,8 @@ Stable 承诺覆盖：导出符号的存在性、签名、文档化的可观测�
 - **nacos `.`**：6 个仓——生产 4 仓 5 个 import 文件 + 测试 4 仓 9 个
   （bootstrap 1+6、kitex-examples 2、nns 1+1、kitex 1、hertz 0+1、
   nns-endpoint 0+1）。已公告 breaking：v0.3.0/train 删 Listen[T]、v0.4.0
-  LoadAndMerge 增 ctx 首参；v0.4.0 后导出面零变化 ⇒ Stable，承诺自 v0.5.0
-  （最后 breaking v0.4.0 的下一发布版，**尚未发布**——自实际携带本清单的那一版
-  起生效）起。
+  LoadAndMerge 增 ctx 首参；v0.4.0 后导出面零变化 ⇒ Stable，承诺自 v0.4.1
+  （最后 breaking v0.4.0 的下一发布版，2026-12-08 发布且首个携带本清单）起。
 - **nacosimpl `.`**：2 个仓——生产 3 个 import 文件（kitex-examples 2、nns 1），
   测试 0；nns 的默认实现接线是真实生产下游。最后一次 breaking 是
   nacosimpl/v0.2.0 删纯转发导出 GetPodIP（0 调用方），此后均为修复或 additive
@@ -115,10 +116,10 @@ module 路径，replacement 只允许指向本模块内的符号）。
 - 包定级变更（升/降级）⇒ 同步改清单、包注释标记与本文档；
 - 退役导出符号 ⇒ 源码标 `// Deprecated:` 并在清单 `symbols:` 段登记
   since/remove/reason/replacement，到期未删即门禁红。
-- **嵌套模块下一发布版的清单核对**：`nacos/api-lifecycle.yaml` 的
-  `since: v0.5.0` 指向**尚未发布**的版本（nacos 线最新 tag 为 `nacos/v0.4.0`）
-  ⇒ 下次发版前须确认该版**携带本清单**：若下一版不是 v0.5.0（例如只发 v0.4.1
-  补丁），发版前把 `since` 回改为实际携带清单的版本，并把核对结果写进发版 PR
-  的 CHANGELOG / train 备注（本仓侧的对应记录见 AGENTS.md「版本与发版」）。
+- **嵌套模块发版与 `since` 核对**：每次嵌套模块发版前确认该版携带对应
+  `api-lifecycle.yaml` 且 `since` 与实际发布版本线一致；若先前曾预填未来
+  版本号，须在发版时回改为实际携带清单的发布版本（历史留痕：`nacos/v0.4.1`
+  已于 2026-12-08 携带清单发布，原预填的 `v0.5.0` 已按本纪律回改为
+  `v0.4.1`，见 AGENTS.md「版本与发版」）。
 - **台账与本文档同 PR 改**：任一模块台账的 `since` 变更时，本文的汇总表必须
   同 PR 更新（#354 的教训：#352 只改三份台账，汇总表滞后 4 条）。

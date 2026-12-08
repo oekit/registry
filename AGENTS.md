@@ -60,9 +60,9 @@
   绿 → 合入 main → **合入之后**再打 annotated tag 推远端
 - tag 不走 PR（`protect-release-tags` ruleset 管的是不可删/不可改，不是审批）；
   tag 必须落在已合入 main 的 commit 上，否则 `go get` 拉到的是没进过 CI 的代码
-- 嵌套模块发版时确认该版**携带本仓 `api-lifecycle.yaml`**（nacos 的 `since:
-  v0.5.0` 指向尚未发布的版本，nacos 线最新 tag 为 `nacos/v0.4.0`）——若下一版
-  不是 v0.5.0，发版前回改 `since` 为实际携带清单的版本（详见 docs/api-compat.md
+- 嵌套模块发版时确认该版**携带对应 `api-lifecycle.yaml`** 且 `since` 与实际
+  发布版本线一致（`nacos/v0.4.1` 已于 2026-12-08 携带清单发布，`nacos/api-lifecycle.yaml`
+  的 `since` 已按纪律由原预填的 `v0.5.0` 回改为 `v0.4.1`；详见 docs/api-compat.md
   「维护纪律」）
 - module 路径 = `github.com/oekit/<name>`；**改 module 路径必须同步**：
   全部 import、go.mod、README 安装行、logx caller 启发式（若涉及 logx）

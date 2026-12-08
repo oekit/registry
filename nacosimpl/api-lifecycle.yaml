@@ -1,5 +1,8 @@
 # registry/nacosimpl API 生命周期清单（嵌套模块）
 #
+# 口径单源见 oekit/matrix-tools/docs/api-lifecycle-guide.md
+# （三档分级、breaking 定义、since 复算公式、嵌套模块边界与 symbols remove 纪律）。
+#
 # 本模块是**独立模块**（module github.com/oekit/registry/nacosimpl，自带 go.mod 与
 # nacosimpl/vX.Y.Z tag 线），因此**独立成册**：父模块 registry 的 api-lifecycle.yaml
 # 不登记本模块的包（本模块依赖父仓接口，隔离方向父←子）。

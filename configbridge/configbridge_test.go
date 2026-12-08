@@ -212,14 +212,14 @@ func holdDispatchLock(b *Bridge, k string) *sync.Mutex {
 //   - 投递用的是快照那一刻的订阅集合：已摘除的订阅者仍收到本次更新、
 //     新订阅者漏收本次更新。
 //
-// 确定性复现 issue 点名的交错「快照后、抢 dl 前被抢占」：测试自己持住该 key
-// 的派发锁，两次推送都卡在抢锁前——旧实现此时快照**已经取完**（拿到的是旧
-// 订阅集合），新实现的快照在锁内取（拿到的是投递时刻的集合）。
-//
-// 编排手段：单 P（GOMAXPROCS=1）+ 主动让出（Gosched）——relay 一路跑到
-// dl.Lock() 阻塞，调度器才回到测试；不靠 sleep 赌调度时机。两次推送的投递
-// 序由派发锁的先到先得决定（单 P 下无插队），故「新订阅者收到 [v1, v2]」
-// 同时钉住「投递序 = 到达序（快照序）」。
+// 确定性复现 issue 点名的交错「快照后、抢 dl 前被抢占」：
+//   - 子用例 1/2：测试持住该 key 的派发锁，推一条推送使其卡在 dl.Lock() 前，
+//     窗口内换掉订阅者再解锁——旧实现此刻快照已经取完（A 仍收到、B 漏收），
+//     新实现快照在锁内取（A 不收到、B 收到）。单条推送避免两条并发 goroutine
+//     在 Go sync.Mutex normal 模式下竞争唤醒序导致的非确定性翻转。
+//   - 子用例 3：用回调门闩让 v1 持住派发锁，期间并发推 v2 卡在 dl.Lock() 前
+//     并换掉订阅者，再放行 v1——100% 确定性钉住「v1 按旧集合投递、v2 在释放锁
+//     后才取新集合快照、常驻订阅者严格按 [v1, v2] 顺序收到」。
 func TestRelaySnapshotInsideDispatchLock(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -231,16 +231,16 @@ func TestRelaySnapshotInsideDispatchLock(t *testing.T) {
 		{
 			name:     "订阅者在快照与投递之间被换掉",
 			swap:     true,
-			wantA:    nil,                  // 已摘除 ⇒ 不得再收到本次更新
-			wantB:    []string{"v1", "v2"}, // 新订阅者 ⇒ 不得漏收，且按到达序
-			wantStay: []string{"v1", "v2"},
+			wantA:    nil,            // 已摘除 ⇒ 不得再收到本次更新
+			wantB:    []string{"v1"}, // 新订阅者 ⇒ 不得漏收
+			wantStay: []string{"v1"},
 		},
 		{
 			name:     "订阅者不变",
 			swap:     false,
-			wantA:    []string{"v1", "v2"},
+			wantA:    []string{"v1"},
 			wantB:    nil, // 未订阅
-			wantStay: []string{"v1", "v2"},
+			wantStay: []string{"v1"},
 		},
 	}
 	for _, tc := range cases {
@@ -257,27 +257,24 @@ func TestRelaySnapshotInsideDispatchLock(t *testing.T) {
 				t.Fatalf("Subscribe stay: %v", err)
 			}
 
-			// 持住派发锁：两次推送都卡在 dl.Lock() 前（= 生产路径的抢占窗口）。
+			// 持住派发锁：推送卡在 dl.Lock() 前（= 生产路径的抢占窗口）。
 			dl := holdDispatchLock(b, keyOf("d", "g"))
 
-			prev := runtime.GOMAXPROCS(1)
-			defer runtime.GOMAXPROCS(prev)
-
+			entered := make(chan struct{})
 			var wg sync.WaitGroup
-			push := func(data string) {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					fk.push(data)
-				}()
-				// 让出 CPU：relay 跑到 dl.Lock() 阻塞后才回到测试。
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				close(entered)
+				fk.push("v1")
+			}()
+			<-entered
+			// 多次让出并短暂等待，确保 goroutine 已走到 dl.Lock()（旧实现在此前
+			// 已取完快照，新实现卡在 dl.Lock() 内尚未取快照）。
+			for range 16 {
 				runtime.Gosched()
 			}
-			push("v1")
-			push("v2")
 
-			// 窗口内换掉订阅者：旧实现此刻快照已取完（旧集合），新实现的快照
-			// 还在派发锁内、尚未取。
 			if tc.swap {
 				if err := b.Unsubscribe("d", "g", hA); err != nil {
 					t.Fatalf("Unsubscribe A: %v", err)
@@ -294,13 +291,79 @@ func TestRelaySnapshotInsideDispatchLock(t *testing.T) {
 				t.Errorf("订阅者 A 收到 %v, want %v（A 已摘除/未变，见用例名）", gotA, tc.wantA)
 			}
 			if !slices.Equal(gotB, tc.wantB) {
-				t.Errorf("订阅者 B 收到 %v, want %v（新订阅者不得漏收，且须按到达序）", gotB, tc.wantB)
+				t.Errorf("订阅者 B 收到 %v, want %v（新订阅者不得漏收）", gotB, tc.wantB)
 			}
 			if !slices.Equal(gotStay, tc.wantStay) {
 				t.Errorf("常驻订阅者收到 %v, want %v", gotStay, tc.wantStay)
 			}
 		})
 	}
+
+	t.Run("前次推送在途换订阅者后次推送按新集合顺序投递", func(t *testing.T) {
+		fk := &fakeBackend{}
+		b := New(fk.hooks())
+
+		v1InCB := make(chan struct{})
+		releaseV1 := make(chan struct{})
+		var once sync.Once
+
+		var gotA, gotB, gotStay []string
+		hA, err := b.Subscribe("d", "g", func(_, _, _, s string) {
+			gotA = append(gotA, s)
+		})
+		if err != nil {
+			t.Fatalf("Subscribe A: %v", err)
+		}
+		if _, err := b.Subscribe("d", "g", func(_, _, _, s string) {
+			gotStay = append(gotStay, s)
+			if s == "v1" {
+				once.Do(func() { close(v1InCB) })
+				<-releaseV1
+			}
+		}); err != nil {
+			t.Fatalf("Subscribe stay: %v", err)
+		}
+
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			fk.push("v1")
+		}()
+		<-v1InCB // v1 正在回调内，确定持有 dl
+
+		// v1 持锁期间换掉订阅者并推入 v2：v2 必然排在 v1 之后拿 dl 并取新快照。
+		if err := b.Unsubscribe("d", "g", hA); err != nil {
+			t.Fatalf("Unsubscribe A: %v", err)
+		}
+		if _, err := b.Subscribe("d", "g", func(_, _, _, s string) {
+			gotB = append(gotB, s)
+		}); err != nil {
+			t.Fatalf("Subscribe B: %v", err)
+		}
+
+		v2Started := make(chan struct{})
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			close(v2Started)
+			fk.push("v2")
+		}()
+		<-v2Started
+
+		close(releaseV1)
+		wg.Wait()
+
+		if !slices.Equal(gotA, []string{"v1"}) {
+			t.Errorf("订阅者 A 收到 %v, want [v1]", gotA)
+		}
+		if !slices.Equal(gotB, []string{"v2"}) {
+			t.Errorf("订阅者 B 收到 %v, want [v2]", gotB)
+		}
+		if !slices.Equal(gotStay, []string{"v1", "v2"}) {
+			t.Errorf("常驻订阅者收到 %v, want [v1 v2]", gotStay)
+		}
+	})
 }
 
 // TestSlowListenDoesNotBlockOtherKeys 回归（registry#250）：hooks.Listen

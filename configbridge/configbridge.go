@@ -17,7 +17,8 @@
 // 「实现依赖接口」的分层纪律一致。
 //
 // 派发口径（与 etcdx ConfigStore 对齐）：
-//   - 同一桥的回调**串行执行**（不会并发调用 onChange），快速连更按到达序投递；
+//   - 同一桥的回调**串行执行**（不会并发调用 onChange），快速连更按到达序投递
+//     （#355：订阅快照与投递同在 per-key 派发锁内 ⇒ 快照序 = 投递序）；
 //   - 单个订阅者的 panic 就地隔离（不影响同 key 其他订阅者，进程存活）。
 //
 // 生命周期: Experimental
@@ -73,6 +74,10 @@ type Bridge struct {
 	// per-key 而非整桥：某 key 的订阅者慢/背压（如 config_loader 的队列
 	// 入队）只拖住本 key 的推送，不跨 key 耦合——与原 per-Listen 交付锁
 	// 的隔离面等价。
+	//
+	// 锁序：全仓唯一嵌套方向是 dl → b.mu（#355）——派发锁内才取订阅快照，
+	// 回调在 dl 内执行、可回调 Subscribe/Unsubscribe 取 b.mu；反向不存在
+	// （lockFor 调用点一律「b.mu 取指针、释锁后取 dl」）⇒ 无 ABBA。
 	dispatches map[string]*sync.Mutex
 	nextID     Handle
 }
@@ -292,10 +297,27 @@ func (b *Bridge) removeLocked(k string, id Handle) (sub, bool) {
 	return sub{}, false
 }
 
-// makeRelay 构造注册给底层的桥接回调：读订阅快照后串行逐个投递，
-// 单订阅者 panic 就地隔离。
+// makeRelay 构造注册给底层的桥接回调：**先取派发锁、再取订阅快照、最后投递**，
+// 同 key 串行逐个投递，单订阅者 panic 就地隔离。
+//
+// 派发序口径（#355）：订阅快照与投递同在 per-key 派发锁的临界段内 ⇒
+// 同 key 多次推送的「快照序 = 投递序」（到达序）——旧实现把快照取在锁外，
+// 快照点与投递点可分离：两次连更里后到的推送可能先落地（旧值最后生效，
+// #127「快速连更按到达序投递」承诺未兑现），且投递用的是快照那一刻的订阅
+// 集合（已摘除的订阅者仍收到本次更新、新订阅者漏收本次更新）。
 func (b *Bridge) makeRelay(dataID, group, k string) ChangeFunc {
 	return func(namespace, _, _, data string) {
+		// ① 先取派发锁指针：b.mu 只护表状态，取完指针即释放，绝不在持有
+		//    b.mu 时取 dl（锁序恒为 dl → b.mu，无 ABBA）。
+		b.mu.Lock()
+		dl := b.lockFor(k)
+		b.mu.Unlock()
+
+		dl.Lock()
+		defer dl.Unlock() // #127：同 key 串行；#355：快照与投递同在锁内 ⇒ 快照序 = 投递序
+
+		// ② 订阅快照在派发锁**内**取（#355）：快照点与投递点同临界段 ⇒
+		//    投递序 = 快照序；投递用的订阅集合与投递时刻一致。
 		b.mu.Lock()
 		list := make([]func(namespace, group, dataID, data string), len(b.subs[k]))
 		for i, s := range b.subs[k] {
@@ -306,11 +328,6 @@ func (b *Bridge) makeRelay(dataID, group, k string) ChangeFunc {
 			return // 全部已摘（Cancel 在途窗口）：丢弃本次推送
 		}
 
-		b.mu.Lock()
-		dl := b.lockFor(k)
-		b.mu.Unlock()
-		dl.Lock()
-		defer dl.Unlock() // #127：同 key 串行，快速连更按到达序
 		for _, cb := range list {
 			func(cb func(namespace, group, dataID, data string)) {
 				defer func() {

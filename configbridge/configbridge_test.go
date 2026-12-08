@@ -2,6 +2,8 @@ package configbridge
 
 import (
 	"errors"
+	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -189,6 +191,115 @@ func TestSerialDispatch(t *testing.T) {
 	wg.Wait()
 	if maxSeen.Load() > 1 {
 		t.Fatalf("同桥回调必须串行, 并发度峰值=%d", maxSeen.Load())
+	}
+}
+
+// holdDispatchLock 取并锁住某 key 的派发锁（测试用）：让 relay 卡在
+// dl.Lock() 之前——生产路径上这正是「快照后、抢 dl 前」的抢占窗口。
+// 调用方负责 Unlock。
+func holdDispatchLock(b *Bridge, k string) *sync.Mutex {
+	b.mu.Lock()
+	dl := b.lockFor(k)
+	b.mu.Unlock()
+	dl.Lock()
+	return dl
+}
+
+// TestRelaySnapshotInsideDispatchLock 是 registry#355 的回归钉：旧实现把
+// 订阅快照取在 per-key 派发锁**之外**——快照点与投递点可分离 ⇒
+//   - 同 key 两次连更的「快照序」与「投递序」可以分离（后到的推送先落地，
+//     旧值最后生效——#127「快速连更按到达序投递」承诺未兑现）；
+//   - 投递用的是快照那一刻的订阅集合：已摘除的订阅者仍收到本次更新、
+//     新订阅者漏收本次更新。
+//
+// 确定性复现 issue 点名的交错「快照后、抢 dl 前被抢占」：测试自己持住该 key
+// 的派发锁，两次推送都卡在抢锁前——旧实现此时快照**已经取完**（拿到的是旧
+// 订阅集合），新实现的快照在锁内取（拿到的是投递时刻的集合）。
+//
+// 编排手段：单 P（GOMAXPROCS=1）+ 主动让出（Gosched）——relay 一路跑到
+// dl.Lock() 阻塞，调度器才回到测试；不靠 sleep 赌调度时机。两次推送的投递
+// 序由派发锁的先到先得决定（单 P 下无插队），故「新订阅者收到 [v1, v2]」
+// 同时钉住「投递序 = 到达序（快照序）」。
+func TestRelaySnapshotInsideDispatchLock(t *testing.T) {
+	cases := []struct {
+		name     string
+		swap     bool // 快照与投递之间换掉一个订阅者
+		wantA    []string
+		wantB    []string
+		wantStay []string
+	}{
+		{
+			name:     "订阅者在快照与投递之间被换掉",
+			swap:     true,
+			wantA:    nil,                  // 已摘除 ⇒ 不得再收到本次更新
+			wantB:    []string{"v1", "v2"}, // 新订阅者 ⇒ 不得漏收，且按到达序
+			wantStay: []string{"v1", "v2"},
+		},
+		{
+			name:     "订阅者不变",
+			swap:     false,
+			wantA:    []string{"v1", "v2"},
+			wantB:    nil, // 未订阅
+			wantStay: []string{"v1", "v2"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fk := &fakeBackend{}
+			b := New(fk.hooks())
+
+			var gotA, gotB, gotStay []string
+			hA, err := b.Subscribe("d", "g", func(_, _, _, s string) { gotA = append(gotA, s) })
+			if err != nil {
+				t.Fatalf("Subscribe A: %v", err)
+			}
+			if _, err := b.Subscribe("d", "g", func(_, _, _, s string) { gotStay = append(gotStay, s) }); err != nil {
+				t.Fatalf("Subscribe stay: %v", err)
+			}
+
+			// 持住派发锁：两次推送都卡在 dl.Lock() 前（= 生产路径的抢占窗口）。
+			dl := holdDispatchLock(b, keyOf("d", "g"))
+
+			prev := runtime.GOMAXPROCS(1)
+			defer runtime.GOMAXPROCS(prev)
+
+			var wg sync.WaitGroup
+			push := func(data string) {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					fk.push(data)
+				}()
+				// 让出 CPU：relay 跑到 dl.Lock() 阻塞后才回到测试。
+				runtime.Gosched()
+			}
+			push("v1")
+			push("v2")
+
+			// 窗口内换掉订阅者：旧实现此刻快照已取完（旧集合），新实现的快照
+			// 还在派发锁内、尚未取。
+			if tc.swap {
+				if err := b.Unsubscribe("d", "g", hA); err != nil {
+					t.Fatalf("Unsubscribe A: %v", err)
+				}
+				if _, err := b.Subscribe("d", "g", func(_, _, _, s string) { gotB = append(gotB, s) }); err != nil {
+					t.Fatalf("Subscribe B: %v", err)
+				}
+			}
+
+			dl.Unlock()
+			wg.Wait()
+
+			if !slices.Equal(gotA, tc.wantA) {
+				t.Errorf("订阅者 A 收到 %v, want %v（A 已摘除/未变，见用例名）", gotA, tc.wantA)
+			}
+			if !slices.Equal(gotB, tc.wantB) {
+				t.Errorf("订阅者 B 收到 %v, want %v（新订阅者不得漏收，且须按到达序）", gotB, tc.wantB)
+			}
+			if !slices.Equal(gotStay, tc.wantStay) {
+				t.Errorf("常驻订阅者收到 %v, want %v", gotStay, tc.wantStay)
+			}
+		})
 	}
 }
 

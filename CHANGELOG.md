@@ -1,3 +1,11 @@
+## [nacosimpl/v0.3.3] — 2026-12-08
+
+- build(nacos,nacosimpl): 父模块地板对齐 registry v0.11.4
+
+## [nacos/v0.4.1] — 2026-12-08
+
+- build(nacos,nacosimpl): 父模块地板对齐 registry v0.11.4
+
 ## [v0.11.4] — 2026-12-08
 
 - fix(configbridge): 订阅快照移进 per-key 派发锁使快照序等于投递序（#355）; docs(api-lifecycle): 根与嵌套台账及汇总表 since 对齐承诺起点口径（#351/#352/#354）; test(configbridge): 消除 TestRelaySnapshotInsideDispatchLock 唤醒序抖动（#359）

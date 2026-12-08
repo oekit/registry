@@ -23,13 +23,19 @@
 
 | 模块 | 包 | 级别 | since | 一句话 |
 |---|---|---|---|---|
-| 根模块 | `.` | Stable | v0.4.0 | provider 无关注册发现 SPI（Instance/Registrar/Discoverer/Subscriber/ConfigStore + 实例模型/netutil） |
+| 根模块 | `.` | Stable | v0.5.0 | provider 无关注册发现 SPI（Instance/Registrar/Discoverer/Subscriber/ConfigStore + 实例模型/netutil） |
 | 根模块 | `instancewatcher` | Stable | v0.8.0 | 框架无关实例轮询 watcher（hertz/nns/health.go 迁入单源） |
-| 根模块 | `sdbridge` | Stable | v0.4.0 | 服务发现适配器共享核心（拉取+校验+错误包装、注册预算、端点/权重帮助） |
+| 根模块 | `sdbridge` | Stable | v0.5.0 | 服务发现适配器共享核心（拉取+校验+错误包装、注册预算、端点/权重帮助） |
 | 根模块 | `configbridge` | Experimental | v0.6.0 | 配置监听多播桥注入面（外部消费方为零，接口仍在收敛） |
 | 根模块 | `registrymocks` | Experimental | v0.1.0 | 四接口统一 mock 测试套件（只被 _test.go 引用） |
-| nacos | `.` | Stable | v0.4.0 | Nacos 配置源 / 客户端门面（Bootstrap、LoadAndMerge/ListenCtx、ConfigSource） |
-| nacosimpl | `.` | Stable | v0.2.0 | Nacos SDK 的 Registrar/Discoverer/Subscriber/ConfigStore 实现 |
+| nacos | `.` | Stable | v0.5.0 | Nacos 配置源 / 客户端门面（Bootstrap、LoadAndMerge/ListenCtx、ConfigSource） |
+| nacosimpl | `.` | Stable | v0.3.0 | Nacos SDK 的 Registrar/Discoverer/Subscriber/ConfigStore 实现 |
+
+`since` 的口径 = **当前级别承诺的起点**：最后一次 breaking 的**下一发布版**——
+最后一次 breaking 当版仍含破坏性变更，承诺自其后的第一个发布版起（三份
+`api-lifecycle.yaml` 台账同口径，本表逐条对齐台账；#354 起两者同 PR 改）。
+⚠️ nacos 的 `v0.5.0` **尚未发布**（nacos 线最新 tag 为 `nacos/v0.4.0`）⇒ 承诺
+自**实际携带该清单的发布版**起生效（核对动作见「维护纪律」）。
 
 Stable 承诺覆盖：导出符号的存在性、签名、文档化的可观测语义。不覆盖：未导出
 符号、内部实现、日志/错误文案的逐字措辞（除非 godoc 明确将其声明为契约）。
@@ -48,14 +54,17 @@ Stable 承诺覆盖：导出符号的存在性、签名、文档化的可观测�
   hertz 6+6、etcdx 5+10、kitex 4+7、bootstrap 2+3、nns-endpoint 2+7、httpx
   1+6、middleware 1+1）。最后一次 breaking 是 v0.4.0 SPI 提升至模块根（导入
   路径变更 + 删 Instance.GetWeight，已公告迁移）；v0.5→v0.11 只有修复或
-  additive（v0.7.0 常量导出、v0.11.0 CloneInstances）⇒ Stable。
+  additive（v0.7.0 常量导出、v0.11.0 CloneInstances）⇒ Stable，承诺自 v0.5.0
+  （最后 breaking v0.4.0 的下一发布版）起。
 - **instancewatcher**：1 个仓——hertz 1 个生产 import 文件 + 1 个测试文件
   （hertz/nns/health.go 的 re-export 薄壳）。v0.8.0 迁入时类型名与行为不变，
   此后仅 additive（DefaultDiscoverTimeout/WithDiscoverTimeout），v0.8.3 为
   每轮独立预算的修复 ⇒ 有真实生产下游且判据面定型 ⇒ Stable。
 - **sdbridge**：5 个仓——生产 11 个 import 文件 + 测试 2 个（hertz 4+1、
-  kitex 4、httpx 1、nns 1+1、nns-endpoint 1）。自 v0.4.0 只增不改：v0.8.0
-  注册预算/端点/权重帮助、v0.10.0 ResolveServiceName/ApplyRegistrar ⇒ Stable。
+  kitex 4、httpx 1、nns 1+1、nns-endpoint 1）。自 v0.4.0（随 SPI 提升至模块
+  根，导入路径变更）起只增不改：v0.8.0 注册预算/端点/权重帮助、v0.10.0
+  ResolveServiceName/ApplyRegistrar ⇒ Stable，承诺自 v0.5.0（最后 breaking v0.4.0
+  的下一发布版）起。
 - **configbridge**：外部消费方 0 个仓（唯一消费面是同仓 nacos/nacosimpl，
   模块边界内自用）；v0.8.3/v0.11.2 仍在按审计契约收敛行为 ⇒ Experimental。
 - **registrymocks**：生产消费方 0 个仓；测试消费方 3 个仓 31 个测试 import 文件
@@ -64,19 +73,31 @@ Stable 承诺覆盖：导出符号的存在性、签名、文档化的可观测�
 - **nacos `.`**：6 个仓——生产 4 仓 5 个 import 文件 + 测试 4 仓 9 个
   （bootstrap 1+6、kitex-examples 2、nns 1+1、kitex 1、hertz 0+1、
   nns-endpoint 0+1）。已公告 breaking：v0.3.0/train 删 Listen[T]、v0.4.0
-  LoadAndMerge 增 ctx 首参；v0.4.0 后导出面零变化 ⇒ Stable。
+  LoadAndMerge 增 ctx 首参；v0.4.0 后导出面零变化 ⇒ Stable，承诺自 v0.5.0
+  （最后 breaking v0.4.0 的下一发布版，**尚未发布**——自实际携带本清单的那一版
+  起生效）起。
 - **nacosimpl `.`**：2 个仓——生产 3 个 import 文件（kitex-examples 2、nns 1），
   测试 0；nns 的默认实现接线是真实生产下游。最后一次 breaking 是
   nacosimpl/v0.2.0 删纯转发导出 GetPodIP（0 调用方），此后均为修复或 additive
-  ⇒ Stable。
+  ⇒ Stable，承诺自 v0.3.0（最后 breaking v0.2.0 的下一发布版）起。
 
 `since` 记**当前级别承诺**的起点，不追溯未承诺期：优先取包文件最早出现的已发布
 tag（`git log --diff-filter=A` + `git tag --contains`）；若此后有已公告的
-breaking，取最后一次 breaking 之后的首个已发布版本。复算方法：
+breaking，取**最后一次 breaking 的下一发布版**——最后一次 breaking 当版仍含破坏
+性变更，承诺自其后的第一个发布版起（三份台账同口径）。该版尚未发布时，承诺自
+**实际携带本清单的那一版**起生效（台账头部即按此自披露）。复算方法：
 
 ```sh
 sha=$(git log --diff-filter=A --format=%H -- <包目录> | tail -1)
-git tag --contains "$sha" --sort=v:refname | head -1
+git tag --contains "$sha" --sort=v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1
+```
+
+⚠️ 嵌套模块走**各自的 tag 线**（`nacos/vX.Y.Z`、`nacosimpl/vX.Y.Z`）——复算时
+按对应前缀过滤，拿顶层 `vX.Y.Z` 判会得到错误的首现版本：
+
+```sh
+sha=$(git log --diff-filter=A --format=%H -- nacos | tail -1)
+git tag --contains "$sha" --sort=v:refname | grep -E '^nacos/v[0-9]+\.[0-9]+\.[0-9]+$' | head -1
 ```
 
 ## 嵌套模块各自成册
@@ -94,3 +115,10 @@ module 路径，replacement 只允许指向本模块内的符号）。
 - 包定级变更（升/降级）⇒ 同步改清单、包注释标记与本文档；
 - 退役导出符号 ⇒ 源码标 `// Deprecated:` 并在清单 `symbols:` 段登记
   since/remove/reason/replacement，到期未删即门禁红。
+- **嵌套模块下一发布版的清单核对**：`nacos/api-lifecycle.yaml` 的
+  `since: v0.5.0` 指向**尚未发布**的版本（nacos 线最新 tag 为 `nacos/v0.4.0`）
+  ⇒ 下次发版前须确认该版**携带本清单**：若下一版不是 v0.5.0（例如只发 v0.4.1
+  补丁），发版前把 `since` 回改为实际携带清单的版本，并把核对结果写进发版 PR
+  的 CHANGELOG / train 备注（本仓侧的对应记录见 AGENTS.md「版本与发版」）。
+- **台账与本文档同 PR 改**：任一模块台账的 `since` 变更时，本文的汇总表必须
+  同 PR 更新（#354 的教训：#352 只改三份台账，汇总表滞后 4 条）。

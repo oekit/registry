@@ -68,7 +68,7 @@ packages:
     reason: 框架无关的实例轮询 watcher（InstanceWatcher/InstanceEvent/EventType + WatchOption 族），v0.8.0 整段自 hertz/nns/health.go 迁入（#319），类型名与行为不变、hertz/nns 保留 re-export 薄壳。实测消费方 1 个仓：hertz 1 个生产 import 文件 + 1 个测试文件（health.go / health_reexport_test.go）——迁入即带真实生产下游，不是零消费预投放件。导出面自 v0.8.0 只增不改：DefaultDiscoverTimeout / WithDiscoverTimeout 为 additive；v0.8.3 修 WithDiscoverTimeout 每轮 Discover 独立预算（行为向文档已声明语义收敛，无签名变化）。判据面已定型，承诺自 v0.8.0 起。
   - pkg: sdbridge
     level: Stable
-    since: v0.4.0
+    since: v0.5.0
     reason: 服务发现适配器的框架无关共享核心（拉取+校验+错误包装骨架 / 注册预算 / 端点与权重帮助），v0.4.0 随 SPI 提升至模块根（registry/registry/sdbridge → registry/sdbridge，代码零逻辑变化）。实测消费方 5 个仓：生产 11 个 import 文件 + 测试 2 个（hertz 4+1、kitex 4、httpx 1、nns 1+1、nns-endpoint 1）——hertz/kitex 四 adapter 与 nns/httpx 的共用契约。导出面自 v0.4.0 只增不改：v0.8.0 新增 RegisterWithBudget/DeregisterWithBudget/InstanceEndpoint/WeightOrDefault/EnsureNotNil，v0.10.0 新增 ResolveServiceName/ApplyRegistrar，全部 additive，无签名破坏。判据面已定型，承诺自最后 breaking 的下一发布版 v0.5.0 起算。
 
   # ── Experimental（2 个）：零外部消费 / 测试辅助套件，不承诺兼容 ──

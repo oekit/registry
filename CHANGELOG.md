@@ -1,3 +1,7 @@
+## [v0.11.4] — 2026-12-08
+
+- fix(configbridge): 订阅快照移进 per-key 派发锁使快照序等于投递序（#355）; docs(api-lifecycle): 根与嵌套台账及汇总表 since 对齐承诺起点口径（#351/#352/#354）; test(configbridge): 消除 TestRelaySnapshotInsideDispatchLock 唤醒序抖动（#359）
+
 ## [v0.11.3] — 2026-12-05
 
 - fix(netutil): 注册面不可路由判定补 loopback/未指定——127/8、::1、:: 此前被当可跨节点路由登记（netip 的 IsLinkLocalUnicast 不含它们；R8 差分测试抓到）；新增 urlguard 子集不变量与差异白名单表（私网/CGNAT/TEST-NET/240-4/文档段：注册放行、出站阻断为有意面差，新增差异未入表即红）。

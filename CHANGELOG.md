@@ -1,3 +1,15 @@
+## [v0.11.5] — 2026-12-10
+
+- docs(api-compat): nacos 清单 since 回改随版生效（v0.4.1 tag 内仍是 v0.5.0，本版携带修正后的 v0.4.1 口径）+ 根/nacos/nacosimpl 补单源口径书引用（#366）; build: 矩阵依赖地板对齐（#361）
+
+## [nacosimpl/v0.3.4] — 2026-12-10
+
+- docs(api-compat): nacos 清单 since 回改随版生效（v0.4.1 tag 内仍是 v0.5.0，本版携带修正后的 v0.4.1 口径）+ 根/nacos/nacosimpl 补单源口径书引用（#366）; build: 矩阵依赖地板对齐（#361）
+
+## [nacos/v0.4.2] — 2026-12-10
+
+- docs(api-compat): nacos 清单 since 回改随版生效（v0.4.1 tag 内仍是 v0.5.0，本版携带修正后的 v0.4.1 口径）+ 根/nacos/nacosimpl 补单源口径书引用（#366）; build: 矩阵依赖地板对齐（#361）
+
 ## [nacosimpl/v0.3.3] — 2026-12-08
 
 - build(nacos,nacosimpl): 父模块地板对齐 registry v0.11.4

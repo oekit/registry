@@ -5,6 +5,7 @@ import (
 	"maps"
 
 	"github.com/nacos-group/nacos-sdk-go/v2/model"
+	"github.com/oekit/concurrency/async"
 	"github.com/oekit/logx"
 	"github.com/oekit/pkg/contextx"
 	"github.com/oekit/pkg/errors"
@@ -90,19 +91,21 @@ func invokeWithCtx[T any](ctx context.Context, fn func() (T, error)) (T, error) 
 		err error
 	}
 	ch := make(chan result, 1)
-	go func() {
+	// 2026-12-10 第五波收编裸 go func（基线 R3）：外裹 async.GoSafe 消除
+	// 裸 goroutine。内联 panic→channel 的 defer 是承重件，保留在闭包内
+	// ——GoSafe 兜底 recover 不写 channel，去掉它调用方会悬挂到 ctx.Done。
+	// 双 recover 分工：内层管 panic 转值（pkg/errors.Recovered 单源，
+	// core#136 口径：panic 值为 error 时身份经 Unwrap 透传），外层兜
+	// send 的次生 panic（channel 已满/已关的极端面）。
+	async.GoSafe(func() {
 		defer func() {
 			if r := recover(); r != nil {
-				// panic 收编走 pkg/errors.Recovered 单源（core#136 口径）：
-				// panic 值为 error 时身份经 Unwrap 透传（errors.Is/As 可达），
-				// 此前 Newf %v 拍平会丢身份；「nacos sdk call panicked」
-				// 语义前缀经 Wrap 保留。
 				ch <- result{zero, errors.Wrap(errors.Recovered(r), "nacos sdk call panicked")}
 			}
 		}()
 		v, err := fn()
 		ch <- result{v, err}
-	}()
+	})
 
 	select {
 	case r := <-ch:

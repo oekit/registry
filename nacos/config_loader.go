@@ -8,12 +8,12 @@ import (
 	"time"
 
 	"github.com/oekit/concurrency/async"
+	"github.com/oekit/concurrency/retry"
 	"github.com/oekit/core/config"
 	"github.com/oekit/logx"
 	"github.com/oekit/pkg/contextx"
 	"github.com/oekit/pkg/errors"
 	"github.com/oekit/pkg/reflectx"
-	"github.com/oekit/pkg/timex"
 	"github.com/oekit/registry/configbridge"
 
 	"github.com/nacos-group/nacos-sdk-go/v2/clients/config_client"
@@ -37,9 +37,8 @@ var log = logx.Delegating("registry/nacos")
 // 403」的前提。
 //
 // ctx 语义（第七轮审计 Lane-4#3）：GetConfig 不接收 context（SDK 限制），
-// 但**退避等待**可被 ctx 取消/超时打断（timex.SleepContext，矩阵口径单源
-// ——httpx#236/network sshx#244 同款收编）：ctx 到期立即上抛 ctx.Err()，
-// 不再睡满整段退避、调用方的启动预算不被吞。
+// 但**退避等待**可被 ctx 取消/超时打断（retry.Wait，矩阵口径单源）：
+// ctx 到期立即上抛 ctx.Err()，不再睡满整段退避、调用方的启动预算不被吞。
 //
 // 返回最后一次尝试的原始错误，由调用方按各自口径包装。
 func loadRemoteConfig(ctx context.Context, client config_client.IConfigClient, cfg Bootstrap) (string, error) {
@@ -48,37 +47,35 @@ func loadRemoteConfig(ctx context.Context, client config_client.IConfigClient, c
 
 // loadRemoteConfigWithBackoff 是带显式退避基数的实现——退避基数从
 // Bootstrap 解析（loadRemoteConfig）与测试注入走同一条代码路径。
+//
+// 2026-12-10 第五波：手写重试循环收编 concurrency/retry 单源——退避序列
+// （Linear Delay*i，与原 (attempt-1)*backoff 逐点相等）、ctx 中断、末次
+// 错误返回全部由 retry.DoValue 承担；「永久错误也盲重试」的门控面留给
+// 后续（SDK GetConfig 错误无分类依据，暂不设 Retryable 谓词）。
 func loadRemoteConfigWithBackoff(ctx context.Context, client config_client.IConfigClient, cfg Bootstrap, backoff time.Duration) (string, error) {
 	attempts := cfg.FirstReadAttemptsOrDefault()
-	var err error
-	for attempt := 1; attempt <= attempts; attempt++ {
-		if attempt > 1 {
-			// 第七轮审计 Lane-4#3：裸 time.Sleep 无 ctx 中断面——重试退避
-			// 收编 timex.SleepContext（httpx#236/network sshx#244 先例），
-			// 等待被打断立即上抛，不再吞取消/超时信号。
-			if waitErr := timex.SleepContext(ctx, time.Duration(attempt-1)*backoff); waitErr != nil {
-				return "", waitErr
-			}
-		}
-		var content string
-		content, err = client.GetConfig(vo.ConfigParam{
+	return retry.DoValue(ctx, retry.Config{
+		Attempts: attempts,
+		Delay:    backoff,
+		Linear:   true,
+	}, func(attempt int) (string, error) {
+		content, err := client.GetConfig(vo.ConfigParam{
 			DataId: cfg.DataId,
 			Group:  cfg.GroupOrDefault(),
 		})
-		if err == nil {
-			return content, nil
+		if err != nil {
+			log.Warn("get nacos config failed",
+				"dataId", cfg.DataId, "group", cfg.GroupOrDefault(),
+				"attempt", attempt, "attempts", attempts, logx.ErrKey, err)
 		}
-		log.Warn("get nacos config failed",
-			"dataId", cfg.DataId, "group", cfg.GroupOrDefault(),
-			"attempt", attempt, "attempts", attempts, logx.ErrKey, err)
-	}
-	return "", err
+		return content, err
+	})
 }
 
 // LoadAndMerge 从 Nacos 拉取远程配置并与本地配置进行覆盖式合并。
 //
 // ctx 语义（第七轮审计 Lane-4#3）：首读退避等待可被 ctx 取消/超时打断
-// （timex.SleepContext）——ctx 到期立即上抛 ctx.Err()（经「get nacos
+// （retry.Wait）——ctx 到期立即上抛 ctx.Err()（经「get nacos
 // config」错误面包装），不再睡满整段退避。签名新增 ctx 形参为 BREAKING
 // 变更（0.x 允许；CHANGELOG 注记随主线发版统一写）。
 func LoadAndMerge[T any](ctx context.Context, client config_client.IConfigClient, cfg Bootstrap, local *T) error {

@@ -2,9 +2,9 @@ package nacos
 
 import (
 	"context"
-	"runtime/debug"
 	"sync/atomic"
 
+	"github.com/oekit/concurrency/async"
 	"github.com/oekit/core/config"
 	"github.com/oekit/logx"
 	"github.com/oekit/pkg/contextx"
@@ -128,26 +128,22 @@ func (s *ConfigSource) Watch(ctx context.Context, onChange func()) {
 	// Watch 无任何停止出口，被取消的 watcher 的监听永不释放（泄漏 + 推送空跑）。
 	//
 	// #144：收尾 goroutine 会跑进桥的底层 CancelListenConfig——SDK 内部
-	// 断言/空指针等 panic 会沿 goroutine 逃逸打死宿主进程。照仓内先例
-	// 加内联 recover：panic 转错误日志，反注册失败只损失一次清理，不炸进程。
+	// 断言/空指针等 panic 会沿 goroutine 逃逸打死宿主进程。2026-12-10
+	// 第五波收编裸 go func（基线 R3）：panic 隔离改 async.GoSafeLabeled
+	// 承担（上报并入矩阵 async PanicHandler 生态），动态 task 标签携带
+	// dataId——不再手搓 recover+debug.Stack，隔离语义不变。
 	//
 	// 第七轮审计 Lane-4#2：不可取消 ctx（Background/TODO，Done() 为 nil）
 	// 不启动收尾 goroutine——它只会永久阻塞在 nil channel 上，给调用方平白
 	// 多驻留一个 goroutine（照抄同模块 ListenCtx 的护栏，config_loader.go
 	// 同口径）。不可取消 ctx 无「取消收尾」可言，注册成功即观察面收口。
 	if ctxDone := ctx.Done(); ctxDone != nil {
-		go func() {
-			defer func() {
-				if r := recover(); r != nil {
-					log.Error("cancel listen config panicked (isolated)",
-						"dataId", s.cfg.DataId, logx.ErrKey, r, "stack", string(debug.Stack()))
-				}
-			}()
+		async.GoSafeLabeled("registry/nacos: cancel listen config "+s.cfg.DataId, func() {
 			<-ctxDone
 			if err := bridge.Unsubscribe(s.cfg.DataId, s.cfg.GroupOrDefault(), id); err != nil {
 				log.Error("cancel listen config failed", "dataId", s.cfg.DataId, logx.ErrKey, err)
 			}
-		}()
+		})
 	}
 }
 

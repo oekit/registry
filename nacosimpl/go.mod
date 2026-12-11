@@ -23,8 +23,8 @@ require (
 )
 
 require (
-	github.com/oekit/concurrency v0.45.0
-	github.com/oekit/pkg v0.76.0
+	github.com/oekit/concurrency v0.48.0
+	github.com/oekit/pkg v0.79.0
 )
 
 require (

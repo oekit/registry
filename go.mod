@@ -21,5 +21,5 @@ require github.com/oekit/pkg v0.85.0
 // 这两个模块自身，无任何 golang.org/... 等第三方代码进入根模块构建图。
 require (
 	github.com/oekit/concurrency v0.51.0
-	github.com/oekit/logx v0.15.1
+	github.com/oekit/logx v0.16.0
 )

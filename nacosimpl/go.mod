@@ -17,7 +17,7 @@ go 1.26.0
 require (
 	github.com/nacos-group/nacos-sdk-go/v2 v2.3.6
 	github.com/oekit/core v0.23.1 // indirect
-	github.com/oekit/logx v0.15.1
+	github.com/oekit/logx v0.16.0
 	github.com/oekit/registry v0.11.5
 	github.com/oekit/registry/nacos v0.4.2
 )

@@ -65,7 +65,7 @@ var ErrNonRoutableAddr = errors.New("registry: host is not routable from other n
 // 拒绝面（fail-closed）：
 //
 //   - 回环地址（127.0.0.0/8、::1）⇒ 包装 [ErrLoopbackAddr]（#64）：此前
-//     GetPodIP 失败会静默回退 127.0.0.1——IPv6-only 环境、多网卡取错首卡、
+//     GetPodIP 失败会返回 error（不再回退 127.0.0.1）——IPv6-only 环境、多网卡取错首卡、
 //     POD_IP 未注入时，实例以 127.0.0.1 注册到注册中心，其他节点永远拨不通，
 //     全程无 error、无告警。显式监听回环地址（如 127.0.0.1:9090）同样被拒绝：
 //     该地址对其他节点同样不可拨号，大概率是本机调试误配。
@@ -135,7 +135,11 @@ func ParseAddr(addr net.Addr) (string, int, error) {
 				}
 			}
 		}
-		host = network.GetPodIP()
+		podIP, podErr := network.GetPodIP()
+		if podErr != nil {
+			return "", 0, errors.Wrapf(podErr, "resolve local pod IP")
+		}
+		host = podIP
 	}
 	// #77：判据从「解析成功且是回环 ⇒ 拒」收紧为「不是合法 IP 字面量 ⇒ 拒」。
 	// netip.ParseAddr 而非 net.ParseIP：后者不认 zone 后缀，zoned IPv6 会被

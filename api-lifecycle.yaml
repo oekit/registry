@@ -63,8 +63,8 @@ packages:
   # ── Stable（3 个）：有真实下游 + 判据面已定型 ──
   - pkg: .
     level: Stable
-    since: v0.5.0
-    reason: 根包 = provider 无关的注册发现 SPI（Instance/Registrar/Discoverer/Subscriber/ConfigStore + RegInfo/InfoFrom/ParseAddr/CloneInstances + Err* 哨兵），v0.4.0 随 SPI 提升至模块根（import 路径定为 github.com/oekit/registry）。实测消费方 8 个仓：生产 8 仓 30 个 import 文件 + 测试 8 仓 66 个测试 import 文件（nns 9+26、hertz 6+6、etcdx 5+10、kitex 4+7、bootstrap 2+3、nns-endpoint 2+7、httpx 1+6、middleware 1+1）——本仓消费面最大的包。近几个 minor（v0.5→v0.11）无导出签名 BREAKING：v0.7.0 导出 DefaultGroup/DefaultInstanceWeight、v0.9.0 根包零改动（同 train 的 BREAKING 在嵌套模块 nacos）、v0.11.0 新增 CloneInstances，均 additive；最后一次 breaking 是 v0.4.0 的 SPI 提升（导入路径变更 + 删 Instance.GetWeight，CHANGELOG 已公告迁移）。判据面已定型，承诺自最后 breaking 的下一发布版 v0.5.0 起算。
+    since: v0.12.0
+    reason: 根包 = provider 无关的注册发现 SPI（Instance/Registrar/Discoverer/Subscriber/ConfigStore + RegInfo/InfoFrom/ParseAddr/CloneInstances + Err* 哨兵），v0.4.0 随 SPI 提升至模块根（import 路径定为 github.com/oekit/registry）。实测消费方 8 个仓：生产 8 仓 30 个 import 文件 + 测试 8 仓 66 个测试 import 文件（nns 9+26、hertz 6+6、etcdx 5+10、kitex 4+7、bootstrap 2+3、nns-endpoint 2+7、httpx 1+6、middleware 1+1）——本仓消费面最大的包。近几个 minor（v0.5→v0.11）无导出签名 BREAKING：v0.7.0 导出 DefaultGroup/DefaultInstanceWeight、v0.9.0 根包零改动（同 train 的 BREAKING 在嵌套模块 nacos）、v0.11.0 新增 CloneInstances，均 additive；最后一次 breaking 是 v0.4.0 的 SPI 提升（导入路径变更 + 删 Instance.GetWeight，CHANGELOG 已公告迁移）。判据面已定型，承诺自最后 breaking 的下一发布版 v0.5.0 起算。v0.12.0 BREAKING：ParseAddr 的 GetPodIP 兜底改为错误传播（core v0.24.0 GetPodIP 改 (string,error) 且不再回退 127.0.0.1）——取不到本机 IP 时 ParseAddr 直接返回错误（fail-closed）；判据面自此版重启。
   - pkg: instancewatcher
     level: Stable
     since: v0.8.0

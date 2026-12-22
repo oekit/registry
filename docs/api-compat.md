@@ -25,7 +25,7 @@
 
 | 模块 | 包 | 级别 | since | 一句话 |
 |---|---|---|---|---|
-| 根模块 | `.` | Stable | v0.5.0 | provider 无关注册发现 SPI（Instance/Registrar/Discoverer/Subscriber/ConfigStore + 实例模型/netutil） |
+| 根模块 | `.` | Stable | v0.12.0 | provider 无关注册发现 SPI（Instance/Registrar/Discoverer/Subscriber/ConfigStore + 实例模型/netutil） |
 | 根模块 | `instancewatcher` | Stable | v0.8.0 | 框架无关实例轮询 watcher（hertz/nns/health.go 迁入单源） |
 | 根模块 | `sdbridge` | Stable | v0.5.0 | 服务发现适配器共享核心（拉取+校验+错误包装、注册预算、端点/权重帮助） |
 | 根模块 | `configbridge` | Experimental | v0.6.0 | 配置监听多播桥注入面（外部消费方为零，接口仍在收敛） |

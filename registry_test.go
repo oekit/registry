@@ -181,10 +181,10 @@ func TestEncodeTargetTags_Injective(t *testing.T) {
 }
 
 func TestParseAddr_UnspecifiedHostResolvesLocalIP(t *testing.T) {
-	localIP := network.GetPodIP()
-	// #64 后：GetPodIP 只剩回环地址可用时（无 POD_IP 且无非回环网卡），
+	localIP, localErr := network.GetPodIP()
+	// #64 后：GetPodIP 失败或只剩回环地址可用时（无 POD_IP 且无非回环网卡），
 	// 通配地址解析必须报错而非以回环地址注册——期望值跟随本机环境动态判定。
-	localIsLoopback := net.ParseIP(localIP) != nil && net.ParseIP(localIP).IsLoopback()
+	localIsLoopback := localErr != nil || (net.ParseIP(localIP) != nil && net.ParseIP(localIP).IsLoopback())
 
 	tests := []struct {
 		name    string

@@ -79,6 +79,20 @@ func wrapErr(op, service string, err error) error {
 // 直接 nil 解引用 panic——入口一处兜底即覆盖全部 SPI 入口（registry#240，
 // #231 panic 收编之外的另一半；invokeWithCtxErr 经委托同享）。
 func invokeWithCtx[T any](ctx context.Context, fn func() (T, error)) (T, error) {
+	return invokeWithCtxLate(ctx, fn, nil)
+}
+
+// invokeWithCtxLate 是 [invokeWithCtx] 的迟到收尾变体：ctx 先于 SDK 调用
+// 完成而到期时，除立即返回 ctx.Err() 外，还在后台等待 fn 的最终结果并调用
+// onLate(result, err)（onLate 可为 nil，此时与 invokeWithCtx 完全等价）。
+//
+// 用于「登记型」SDK 调用（ConfigStore.ListenConfig / Subscriber.Subscribe
+// 等，底层的注册动作无法被 ctx 中断）：ctx 超时只是调用方不再等待，SDK 仍
+// 可能在后台把回调真正挂上。若把迟到成功的结果直接丢弃，句柄/param 指针
+// 随之丢失——监听永久泄漏，或 SDK 回调因无法按原指针退订而 ghost 不死。
+// onLate 在独立 goroutine 中执行，调用方可据此用后台结果立即清理（退订/
+// 摘除）或落入待清理记录。
+func invokeWithCtxLate[T any](ctx context.Context, fn func() (T, error), onLate func(T, error)) (T, error) {
 	// 口径单源：pkg/contextx.OrBackground（registry#240）。
 	ctx = contextx.OrBackground(ctx)
 	var zero T
@@ -111,6 +125,12 @@ func invokeWithCtx[T any](ctx context.Context, fn func() (T, error)) (T, error) 
 	case r := <-ch:
 		return r.val, r.err
 	case <-ctx.Done():
+		if onLate != nil {
+			async.GoSafe(func() {
+				r := <-ch
+				onLate(r.val, r.err)
+			})
+		}
 		return zero, ctx.Err()
 	}
 }

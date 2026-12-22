@@ -12,7 +12,9 @@ import (
 	"github.com/nacos-group/nacos-sdk-go/v2/clients/naming_client"
 	"github.com/nacos-group/nacos-sdk-go/v2/model"
 	"github.com/nacos-group/nacos-sdk-go/v2/vo"
+	"github.com/oekit/concurrency/async"
 	"github.com/oekit/logx"
+	"github.com/oekit/pkg/contextx"
 	pkgerrors "github.com/oekit/pkg/errors"
 	"github.com/oekit/registry"
 )
@@ -60,6 +62,34 @@ type Subscriber struct {
 	// 同一服务允许重复 Subscribe（SDK 支持同服务多回调），故按服务名
 	// 存列表；Unsubscribe 全部移除。
 	subs map[string][]*vo.SubscribeParam
+
+	// pending 记录「SDK Subscribe 已发起、结果尚未落定」的注册（ctx 竞速
+	// 超时后 SDK 调用仍在后台执行）。param 指针必须先登记再调 SDK：超时
+	// 路径的后台收尾/并发 Unsubscribe 都要用**同一指针**退订，否则 SDK 按
+	// 指针身份移除永远匹配不上，回调 ghost 不死。
+	pending map[string][]*pendingSub
+
+	// unsubGate 串行化并发 Unsubscribe 调用（容量 1 信号量，ctx 感知：
+	// 等待期间 ctx 到期可退出）；sdkUnsubMu 只串行真正的 SDK.Unsubscribe
+	// 调用（含迟到成功的后台清理），两者分离避免 Unsubscribe 等 pending
+	// 结果时与后台清理互锁。
+	unsubGate  chan struct{}
+	sdkUnsubMu sync.Mutex
+}
+
+// pendingSub 是一次在途 SDK Subscribe 的登记项（字段除 done 外均由 s.mu 保护）。
+type pendingSub struct {
+	param *vo.SubscribeParam
+	// done 在结果落定（含迟到成功的清理尝试）后关闭。
+	done chan struct{}
+	// err 是 SDK Subscribe 的返回错误（仅在 done 关闭后有效；nil = 订阅成功）。
+	err error
+	// canceled 表示并发 Unsubscribe 已认领该在途注册：Subscribe 若随后在
+	// 正常竞速路径成功，不得把它写入 subs，而应原地/由 Unsubscribe 清理。
+	canceled bool
+	// cleaned 表示 param 的 SDK wrapper 已被成功退订（迟到清理或 Unsubscribe
+	// 成功），无需再次退订。
+	cleaned bool
 }
 
 // LastErr 返回最近一次 SDK 推送错误的**全量聚合**（nil = 所有订阅服务的
@@ -143,11 +173,13 @@ func NewSubscriber(client naming_client.INamingClient, opts ...SubscriberOption)
 		return nil, ErrNilClient
 	}
 	s := &Subscriber{
-		client:   client,
-		group:    registry.DefaultGroup,
-		subs:     make(map[string][]*vo.SubscribeParam),
-		lastErrs: make(map[string]error),
-		pushNano: make(map[string]int64),
+		client:    client,
+		group:     registry.DefaultGroup,
+		subs:      make(map[string][]*vo.SubscribeParam),
+		pending:   make(map[string][]*pendingSub),
+		unsubGate: make(chan struct{}, 1),
+		lastErrs:  make(map[string]error),
+		pushNano:  make(map[string]int64),
 	}
 	for _, opt := range opts {
 		opt(s)
@@ -168,10 +200,16 @@ func NewSubscriber(client naming_client.INamingClient, opts ...SubscriberOption)
 // 同一服务重复 Subscribe 会叠加注册多个回调（SDK 支持同服务多回调），
 // Unsubscribe 时一并移除。
 //
-// ctx 语义（#250）：SDK API 不接收 context，注册以 [invokeWithCtxErr] 竞速
-// 兜底——ctx 已取消/超时快速失败，SDK 调用若已开始会在后台自行完成（结果
-// 丢弃，订阅是否真挂上以 SDK 侧为准；幂等性由 Nacos 侧保证）。
+// ctx 语义（#250）：SDK API 不接收 context，注册以竞速兜底——ctx 已取消/
+// 超时快速失败，SDK 调用若已开始会在后台自行完成。与旧实现不同，param
+// 指针在发起 SDK 调用前先登记进 pending 表，且超时后由后台等待 SDK 结果：
+// 若迟到成功则立即用同一 param 指针退订清理（失败则留给并发/后续
+// Unsubscribe 重试），不再把指针随超时返回一起丢掉导致回调 ghost 不死。
 func (s *Subscriber) Subscribe(ctx context.Context, serviceName string, cb func([]registry.Instance)) error {
+	ctx = contextx.OrBackground(ctx)
+	if err := ctx.Err(); err != nil {
+		return wrapErr("subscribe", serviceName, err)
+	}
 	param := &vo.SubscribeParam{
 		ServiceName: serviceName,
 		GroupName:   s.group,
@@ -207,21 +245,97 @@ func (s *Subscriber) Subscribe(ctx context.Context, serviceName string, cb func(
 			cb(toInstances(serviceName, services))
 		},
 	}
-	// #250：SDK 调用走 invokeWithCtxErr 漏斗（与 Registrar/Discoverer/
-	// ConfigStore 的 #65/#143 纪律对齐）——Subscribe 的启动路径同样可能
-	// 因 Nacos 不可达/gRPC 建流卡住，调用方的关停/超时预算必须生效；
-	// 此前直接调 SDK，ctx 被完全忽略。
-	if err := invokeWithCtxErr(ctx, func() error { return s.client.Subscribe(param) }); err != nil {
-		return wrapErr("subscribe", serviceName, err)
-	}
-	// #95：留存注册时的 param——Unsubscribe 必须复用同一指针（&param.
-	// SubscribeCallback 地址同一），否则 SDK 按指针身份移除永远匹配不上。
-	// 注册成功才入账；失败则不留无法退订的残账。
+
+	// 先登记在途注册（#深挖）：超时路径的后台收尾与并发 Unsubscribe 都必须
+	// 能找到同一 *vo.SubscribeParam 指针。
+	p := &pendingSub{param: param, done: make(chan struct{})}
 	s.mu.Lock()
-	s.subs[serviceName] = append(s.subs[serviceName], param)
+	if s.pending == nil {
+		s.pending = make(map[string][]*pendingSub)
+	}
+	s.pending[serviceName] = append(s.pending[serviceName], p)
 	s.mu.Unlock()
-	log.Info("subscribed", "service", serviceName, "group", s.group)
-	return nil
+
+	type subResult struct{ err error }
+	ch := make(chan subResult, 1)
+	async.GoSafe(func() {
+		defer func() {
+			if r := recover(); r != nil {
+				ch <- subResult{err: pkgerrors.Wrap(pkgerrors.Recovered(r), "nacos sdk call panicked")}
+			}
+		}()
+		ch <- subResult{err: s.client.Subscribe(param)}
+	})
+
+	select {
+	case r := <-ch:
+		if r.err != nil {
+			s.mu.Lock()
+			s.removePendingLocked(serviceName, p)
+			p.err = r.err
+			close(p.done)
+			s.mu.Unlock()
+			return wrapErr("subscribe", serviceName, r.err)
+		}
+		// SDK Subscribe 成功。与并发 Unsubscribe 的竞态：若已被认领取消，
+		// 不写入活跃表，直接用同一指针退订清理。
+		s.mu.Lock()
+		canceled := p.canceled
+		if !canceled {
+			s.subs[serviceName] = append(s.subs[serviceName], param)
+			s.removePendingLocked(serviceName, p)
+			p.err = nil
+			close(p.done)
+			s.mu.Unlock()
+			log.Info("subscribed", "service", serviceName, "group", s.group)
+			return nil
+		}
+		s.mu.Unlock()
+
+		uerr := s.unsubscribeParam(context.Background(), param)
+		s.mu.Lock()
+		p.err = nil
+		if uerr != nil {
+			// 清理失败：保留 pending 条目，留给并发/后续 Unsubscribe 重试
+			// 同一指针（不得丢弃——丢弃即无主活订阅）。
+			p.cleaned = false
+			log.Error("subscribe canceled cleanup failed", "service", serviceName, logx.ErrKey, uerr)
+		} else {
+			p.cleaned = true
+			s.removePendingLocked(serviceName, p)
+		}
+		close(p.done)
+		s.mu.Unlock()
+		return nil
+
+	case <-ctx.Done():
+		// ctx 先到期：后台等待 SDK Subscribe 结果并收尾（迟到成功立即退订
+		// 清理；失败仅摘 pending 记录）。
+		async.GoSafe(func() {
+			r := <-ch
+			if r.err != nil {
+				s.mu.Lock()
+				s.removePendingLocked(serviceName, p)
+				p.err = r.err
+				close(p.done)
+				s.mu.Unlock()
+				return
+			}
+			uerr := s.unsubscribeParam(context.Background(), param)
+			s.mu.Lock()
+			p.err = nil
+			if uerr != nil {
+				p.cleaned = false
+				log.Error("late subscribe cleanup failed", "service", serviceName, logx.ErrKey, uerr)
+			} else {
+				p.cleaned = true
+				s.removePendingLocked(serviceName, p)
+			}
+			close(p.done)
+			s.mu.Unlock()
+		})
+		return wrapErr("subscribe", serviceName, ctx.Err())
+	}
 }
 
 // Unsubscribe 取消订阅指定服务的实例变更。
@@ -237,27 +351,99 @@ func (s *Subscriber) Subscribe(ctx context.Context, serviceName string, cb func(
 // 退订。退订失败的 param 会重新入账——重试时仍复用同一指针，换新指针
 // 将再次变成静默 no-op。
 //
-// ctx 语义（#250）：与 [Subscriber.Subscribe] 相同，以 [invokeWithCtxErr]
-// 竞速兜底——这是关停热路径（nns/client 以 closeCtx 5s 预算调用），Nacos
-// 不可达时必须在预算内返回而不是随 SDK 无限挂起。
+// pending 协调（#深挖）：若调本方法时仍有 Subscribe 的 SDK 调用在途
+// （通常是 Subscribe ctx 超时后后台等待结果），先标记认领并等待其落定，
+// 再用同一指针退订迟到成功的订阅——避免超时丢失指针导致 ghost。并发
+// Unsubscribe 经 unsubGate 串行；真正的 SDK 退订调用经 sdkUnsubMu 串行。
+//
+// ctx 语义（#250）：与 [Subscriber.Subscribe] 相同，以竞速兜底——这是
+// 关停热路径（nns/client 以 closeCtx 5s 预算调用），Nacos 不可达时必须
+// 在预算内返回而不是随 SDK 无限挂起。
 func (s *Subscriber) Unsubscribe(ctx context.Context, serviceName string) error {
-	s.mu.Lock()
-	params := s.subs[serviceName]
-	delete(s.subs, serviceName)
-	s.mu.Unlock()
-	if len(params) == 0 {
-		params = []*vo.SubscribeParam{{ServiceName: serviceName, GroupName: s.group}}
+	ctx = contextx.OrBackground(ctx)
+	if err := ctx.Err(); err != nil {
+		return wrapErr("unsubscribe", serviceName, err)
 	}
-	for i, param := range params {
-		// #250：退订是关停路径（nns/client 以 closeCtx 5s 预算调本方法），
-		// 必须同走 invokeWithCtxErr 漏斗——否则 Nacos 不可达/gRPC 卡死时
-		// 关闭无限挂起，bootstrap 关停预算链断裂。
-		if err := invokeWithCtxErr(ctx, func() error { return s.client.Unsubscribe(param) }); err != nil {
-			// 失败的（含未处理的）param 放回：重试时仍复用同一指针。
+	// 并发 Unsubscribe 串行（ctx 感知等待，预算内可退出）。
+	gate := s.unsubGateFor()
+	select {
+	case gate <- struct{}{}:
+	case <-ctx.Done():
+		return wrapErr("unsubscribe", serviceName, ctx.Err())
+	}
+	defer func() { <-gate }()
+
+	s.mu.Lock()
+	params := append([]*vo.SubscribeParam(nil), s.subs[serviceName]...)
+	delete(s.subs, serviceName)
+	pend := append([]*pendingSub(nil), s.pending[serviceName]...)
+	for _, p := range pend {
+		p.canceled = true
+	}
+	s.mu.Unlock()
+
+	// 等待在途 Subscribe 结果落定（含后台迟到清理）；ctx 到期则恢复活跃
+	// 订阅记录并返回错误（未发起任何 SDK 退订）。
+	for _, p := range pend {
+		select {
+		case <-p.done:
+		case <-ctx.Done():
 			s.mu.Lock()
-			s.subs[serviceName] = append(s.subs[serviceName], params[i:]...)
+			if len(params) > 0 {
+				s.subs[serviceName] = append(s.subs[serviceName], params...)
+			}
+			s.mu.Unlock()
+			return wrapErr("unsubscribe", serviceName, ctx.Err())
+		}
+	}
+
+	type unsubWork struct {
+		param *vo.SubscribeParam
+		p     *pendingSub
+	}
+	work := make([]unsubWork, 0, len(params)+len(pend))
+	for _, param := range params {
+		work = append(work, unsubWork{param: param})
+	}
+	s.mu.Lock()
+	for _, p := range pend {
+		if p.err != nil {
+			// SDK Subscribe 失败：无 wrapper 可退订，摘除在途记录。
+			s.removePendingLocked(serviceName, p)
+			continue
+		}
+		if p.cleaned {
+			s.removePendingLocked(serviceName, p)
+			continue
+		}
+		work = append(work, unsubWork{param: p.param, p: p})
+	}
+	s.mu.Unlock()
+
+	if len(work) == 0 && len(params) == 0 && len(pend) == 0 {
+		// 保持旧行为：无注册记录仍向 SDK 发起一次退订（gRPC 层兜底）。
+		work = append(work, unsubWork{param: &vo.SubscribeParam{ServiceName: serviceName, GroupName: s.group}})
+	}
+
+	for i, w := range work {
+		if err := s.unsubscribeParam(ctx, w.param); err != nil {
+			// 失败的（含未处理的）活跃 param 放回：重试时仍复用同一指针。
+			// pending 条目保持在 pending 中（cleaned=false），后续重试仍可
+			// 按同一指针退订。
+			s.mu.Lock()
+			for _, rest := range work[i:] {
+				if rest.p == nil {
+					s.subs[serviceName] = append(s.subs[serviceName], rest.param)
+				}
+			}
 			s.mu.Unlock()
 			return wrapErr("unsubscribe", serviceName, err)
+		}
+		if w.p != nil {
+			s.mu.Lock()
+			w.p.cleaned = true
+			s.removePendingLocked(serviceName, w.p)
+			s.mu.Unlock()
 		}
 	}
 	// #142：全部退订成功后该服务不再有推送，其 per-service 错误账目随之
@@ -271,4 +457,42 @@ func (s *Subscriber) Unsubscribe(ctx context.Context, serviceName string) error 
 	s.mu.Unlock()
 	log.Info("unsubscribed", "service", serviceName, "group", s.group)
 	return nil
+}
+
+// removePendingLocked 从 pending 列表摘除 p（调用方须持 s.mu）。
+func (s *Subscriber) removePendingLocked(serviceName string, p *pendingSub) {
+	list := s.pending[serviceName]
+	for i, cur := range list {
+		if cur == p {
+			if len(list) == 1 {
+				delete(s.pending, serviceName)
+			} else {
+				s.pending[serviceName] = append(list[:i], list[i+1:]...)
+			}
+			return
+		}
+	}
+}
+
+// unsubscribeParam 用同一 param 指针执行一次 SDK 退订（ctx 竞速兜底），
+// SDK 层调用由 sdkUnsubMu 串行化（并发 Unsubscribe / 迟到清理互斥）。
+func (s *Subscriber) unsubscribeParam(ctx context.Context, param *vo.SubscribeParam) error {
+	return invokeWithCtxErr(ctx, func() error {
+		s.sdkUnsubMu.Lock()
+		defer s.sdkUnsubMu.Unlock()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return s.client.Unsubscribe(param)
+	})
+}
+
+// unsubGateFor 返回 UnsubGate 信号量（零值/字面量构造的 Subscriber 懒初始化）。
+func (s *Subscriber) unsubGateFor() chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.unsubGate == nil {
+		s.unsubGate = make(chan struct{}, 1)
+	}
+	return s.unsubGate
 }

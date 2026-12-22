@@ -6,6 +6,7 @@ import (
 
 	"github.com/nacos-group/nacos-sdk-go/v2/clients/config_client"
 	"github.com/nacos-group/nacos-sdk-go/v2/vo"
+	"github.com/oekit/logx"
 	"github.com/oekit/pkg/contextx"
 	"github.com/oekit/registry"
 	"github.com/oekit/registry/nacos"
@@ -99,15 +100,28 @@ func (s *ConfigStore) GetConfig(ctx context.Context, dataID, group string) (stri
 //
 // 修复前只做进入前 ctx.Err() 预检、随后直接同步调 bridge.Subscribe，godoc
 // 却称「注册本身是本地登记」：Nacos 不可达/首拉阻塞时调用方超时预算无效。
+//
+// 迟到成功清理：bridge.Subscribe 在后台挂上监听后若调用方已因 ctx 超时
+// 返回错误，该句柄没有调用方持有——直接丢弃会让订阅（及其底层 SDK 监听）
+// 永久泄漏。invokeWithCtxLate 在后台等待 Subscribe 结果：成功则立即用同一
+// 句柄 Unsubscribe（清理订阅；桥按句柄精确摘除，不影响同 key 其他订阅者，
+// 最后一个离开才 Cancel），失败则丢弃。
 func (s *ConfigStore) ListenConfig(ctx context.Context, dataID, group string, onChange func(data string)) error {
 	// nil ctx 按 Background 处理（registry#240）：本方法不再自建预检，
-	// 统一由 invokeWithCtx 漏斗兜底（预取消快速失败语义不变）。
+	// 统一由 invokeWithCtxLate 漏斗兜底（预取消快速失败语义不变）。
 	ctx = contextx.OrBackground(ctx)
-	id, err := invokeWithCtx(ctx, func() (configbridge.Handle, error) {
+	id, err := invokeWithCtxLate(ctx, func() (configbridge.Handle, error) {
 		return s.bridge.Subscribe(dataID, group, func(_, _, _, data string) {
 			log.Info("config changed", "dataId", dataID, "group", group)
 			onChange(data)
 		})
+	}, func(id configbridge.Handle, lateErr error) {
+		if lateErr != nil {
+			return // 注册失败：无订阅可清理
+		}
+		if uerr := s.bridge.Unsubscribe(dataID, group, id); uerr != nil {
+			log.Error("late listen cleanup failed", "dataId", dataID, "group", group, logx.ErrKey, uerr)
+		}
 	})
 	if err != nil {
 		return wrapErr("listen config", dataID+"/"+group, err)

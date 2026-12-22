@@ -1,3 +1,7 @@
+## [v0.12.0] — 2026-12-22
+
+- BREAKING(netutil): ParseAddr 的 GetPodIP 兜底改为错误传播（core v0.24.0 GetPodIP 改 (string, error) 且不再回退 127.0.0.1），取不到本机 IP 时 fail-closed 返回错误
+
 ## [v0.11.5] — 2026-12-10
 
 - docs(api-compat): nacos 清单 since 回改随版生效（v0.4.1 tag 内仍是 v0.5.0，本版携带修正后的 v0.4.1 口径）+ 根/nacos/nacosimpl 补单源口径书引用（#366）; build: 矩阵依赖地板对齐（#361）

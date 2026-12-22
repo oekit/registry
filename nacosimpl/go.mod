@@ -18,7 +18,7 @@ require (
 	github.com/nacos-group/nacos-sdk-go/v2 v2.3.6
 	github.com/oekit/core v0.25.0 // indirect
 	github.com/oekit/logx v0.19.0
-	github.com/oekit/registry v0.12.0
+	github.com/oekit/registry v0.12.1
 	github.com/oekit/registry/nacos v0.4.2
 )
 

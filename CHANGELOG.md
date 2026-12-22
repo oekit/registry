@@ -1,3 +1,13 @@
+## [nacosimpl/v0.3.5] — 2026-12-23
+
+- fix(nacosimpl): ConfigStore.ListenConfig/Subscriber.Subscribe ctx 超时后后台清理迟到订阅（防监听泄漏/回调 ghost）；WithDiscovererClusters clone 入参
+fix(instancewatcher): 比较/排序补 Service/Group/Cluster 字段并稳定排序
+
+## [v0.12.1] — 2026-12-23
+
+- fix(nacosimpl): ConfigStore.ListenConfig/Subscriber.Subscribe ctx 超时后后台清理迟到订阅（防监听泄漏/回调 ghost）；WithDiscovererClusters clone 入参
+fix(instancewatcher): 比较/排序补 Service/Group/Cluster 字段并稳定排序
+
 ## [v0.12.0] — 2026-12-22
 
 - BREAKING(netutil): ParseAddr 的 GetPodIP 兜底改为错误传播（core v0.24.0 GetPodIP 改 (string, error) 且不再回退 127.0.0.1），取不到本机 IP 时 fail-closed 返回错误

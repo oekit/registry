@@ -499,3 +499,81 @@ func TestWithWatchServices_ClonesInput(t *testing.T) {
 		t.Errorf("WithWatchServices() with no args should keep services nil, got %v", nilWatcher.services)
 	}
 }
+
+// TestInstancesChanged_ClusterServiceGroupFields 钉住比较面补全：Cluster/
+// Group/Service 变化都必须判定为变更（此前只比 IP/Port/Weight/Metadata，
+// 集群/分组/服务名变更被静默吞掉，不发 EventChanged）。
+func TestInstancesChanged_Fields(t *testing.T) {
+	base := registry.Instance{Service: "svc", IP: "10.0.0.1", Port: 8080, Weight: 1, Group: "g1", Cluster: "c1", Metadata: map[string]string{"v": "1"}}
+	cases := []struct {
+		name string
+		b    registry.Instance
+	}{
+		{"Cluster", func() registry.Instance { x := base; x.Cluster = "c2"; return x }()},
+		{"Group", func() registry.Instance { x := base; x.Group = "g2"; return x }()},
+		{"Service", func() registry.Instance { x := base; x.Service = "svc2"; return x }()},
+		{"Weight", func() registry.Instance { x := base; x.Weight = 2; return x }()},
+		{"Metadata", func() registry.Instance { x := base; x.Metadata = map[string]string{"v": "2"}; return x }()},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if !instancesChanged([]registry.Instance{base}, []registry.Instance{tc.b}) {
+				t.Errorf("instancesChanged must report change for %s", tc.name)
+			}
+		})
+	}
+}
+
+// TestInstancesChanged_ReorderNoFalsePositive 钉住排序键补全 + 稳定排序：
+// 同一组实例仅交换输入顺序不得误报变更——即使多实例共享 IP:Port、仅
+// Cluster/Weight/Metadata 不同（旧排序键只含 IP:Port，等价键顺序不稳定）。
+func TestInstancesChanged_ReorderNoFalsePositive(t *testing.T) {
+	a := []registry.Instance{
+		{Service: "svc", IP: "10.0.0.1", Port: 8080, Weight: 1, Cluster: "blue", Group: "g", Metadata: map[string]string{"zone": "a"}},
+		{Service: "svc", IP: "10.0.0.1", Port: 8080, Weight: 2, Cluster: "green", Group: "g", Metadata: map[string]string{"zone": "b"}},
+		{Service: "svc", IP: "10.0.0.2", Port: 8080, Weight: 1, Cluster: "blue", Group: "g"},
+	}
+	b := []registry.Instance{a[2], a[1], a[0]}
+	if instancesChanged(a, b) {
+		t.Fatal("swapping input order must not report a change (sort key incomplete/unstable)")
+	}
+}
+
+// TestInstanceWatcher_ClusterChangeTriggersEventChanged 钉住端到端事件面：
+// 实例仅 Cluster 变化也必须派发 EventChanged（此前被误判无变更吞掉）。
+func TestInstanceWatcher_ClusterChangeTriggersEventChanged(t *testing.T) {
+	disc := &registrymocks.Discoverer{InstancesMap: map[string][]registry.Instance{
+		"svc-c": {{Service: "svc-c", IP: "10.0.0.1", Port: 8080, Cluster: "blue"}},
+	}}
+	events := make(chan InstanceEvent, 4)
+	h := NewInstanceWatcher(disc,
+		WithWatchServices("svc-c"),
+		WithWatchCallback(func(evt InstanceEvent) { events <- evt }),
+	)
+
+	h.checkService(context.Background(), "svc-c")
+	select {
+	case evt := <-events:
+		if evt.Type != EventAdded || len(evt.Instances) != 1 {
+			t.Fatalf("first event = %+v, want EventAdded with 1 instance", evt)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("first event not delivered")
+	}
+
+	disc.SetInstances("svc-c", []registry.Instance{
+		{Service: "svc-c", IP: "10.0.0.1", Port: 8080, Cluster: "green"},
+	})
+	h.checkService(context.Background(), "svc-c")
+	select {
+	case evt := <-events:
+		if evt.Type != EventChanged {
+			t.Fatalf("cluster change event type = %v, want EventChanged", evt.Type)
+		}
+		if len(evt.Instances) != 1 || evt.Instances[0].Cluster != "green" {
+			t.Fatalf("cluster change event instances = %+v, want Cluster=green", evt.Instances)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("cluster-only change did not trigger EventChanged")
+	}
+}

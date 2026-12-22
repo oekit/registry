@@ -6,6 +6,7 @@ package instancewatcher
 import (
 	"cmp"
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -297,27 +298,71 @@ func instancesChanged(a, b []registry.Instance) bool {
 	sortedA := sortInstances(a)
 	sortedB := sortInstances(b)
 	for i := range sortedA {
-		if sortedA[i].IP != sortedB[i].IP || sortedA[i].Port != sortedB[i].Port || sortedA[i].Weight != sortedB[i].Weight {
-			return true
-		}
-		if !metadataEqual(sortedA[i].Metadata, sortedB[i].Metadata) {
+		if !instanceEqual(sortedA[i], sortedB[i]) {
 			return true
 		}
 	}
 	return false
 }
 
-// sortInstances 按 IP:Port 排序实例列表（返回副本，不修改原 slice）。
+// instanceEqual 比较两个实例的完整可比较面：Service/Cluster/Group 此前
+// 被漏比，仅集群/分组/服务名变化会被误判为「无变更」而吞掉 EventChanged。
+func instanceEqual(a, b registry.Instance) bool {
+	if a.Service != b.Service || a.IP != b.IP || a.Port != b.Port ||
+		a.Weight != b.Weight || a.Group != b.Group || a.Cluster != b.Cluster {
+		return false
+	}
+	return metadataEqual(a.Metadata, b.Metadata)
+}
+
+// sortInstances 按完整比较键排序实例列表（返回副本，不修改原 slice）。
+// 排序键覆盖 instanceEqual 的全部字段（含 metadata 规范序），配合稳定排序：
+// 任意两实例要么比较相等、要么顺序确定，交换输入顺序不会误报变更。
 func sortInstances(instances []registry.Instance) []registry.Instance {
 	sorted := make([]registry.Instance, len(instances))
 	copy(sorted, instances)
-	slices.SortFunc(sorted, func(a, b registry.Instance) int {
-		if c := strings.Compare(a.IP, b.IP); c != 0 {
+	slices.SortStableFunc(sorted, compareInstances)
+	return sorted
+}
+
+func compareInstances(a, b registry.Instance) int {
+	if c := strings.Compare(a.IP, b.IP); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(a.Port, b.Port); c != 0 {
+		return c
+	}
+	if c := strings.Compare(a.Cluster, b.Cluster); c != 0 {
+		return c
+	}
+	if c := strings.Compare(a.Group, b.Group); c != 0 {
+		return c
+	}
+	if c := strings.Compare(a.Service, b.Service); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(a.Weight, b.Weight); c != 0 {
+		return c
+	}
+	return compareMetadata(a.Metadata, b.Metadata)
+}
+
+// compareMetadata 对 metadata 做确定性字典序比较（按 key 排序后逐项比较
+// key/value，最后比长度）——与 metadataEqual 等价的等价类，且不依赖 map
+// 遍历顺序。
+func compareMetadata(a, b map[string]string) int {
+	keysA := slices.Sorted(maps.Keys(a))
+	keysB := slices.Sorted(maps.Keys(b))
+	n := min(len(keysA), len(keysB))
+	for i := range n {
+		if c := strings.Compare(keysA[i], keysB[i]); c != 0 {
 			return c
 		}
-		return cmp.Compare(a.Port, b.Port)
-	})
-	return sorted
+		if c := strings.Compare(a[keysA[i]], b[keysB[i]]); c != 0 {
+			return c
+		}
+	}
+	return cmp.Compare(len(keysA), len(keysB))
 }
 
 // metadataEqual 比较两个 metadata map 是否相等。

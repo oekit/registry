@@ -1940,3 +1940,303 @@ func TestConfigStore_ListenConfig_CancelDuringSDKCall(t *testing.T) {
 	}
 	close(release)
 }
+
+// --- 深挖修复（2026-12-23）：迟到订阅清理 / pending 指针 / option clone ---
+
+// TestConfigStore_ListenConfig_TimeoutLateSuccessCleansUp 钉住：ctx 先于
+// bridge.Subscribe 完成而超时后，后台迟到成功的监听必须立即退订清理——
+// 此前句柄随超时丢弃，订阅与底层 SDK 监听永久泄漏，回调 ghost。
+func TestConfigStore_ListenConfig_TimeoutLateSuccessCleansUp(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	cancelCalled := make(chan struct{}, 1)
+	var mu sync.Mutex
+	var sdkOnChange func(namespace, group, dataId, data string)
+	stub := &stubConfigClient{
+		listenConfigFunc: func(p vo.ConfigParam) error {
+			mu.Lock()
+			sdkOnChange = p.OnChange
+			mu.Unlock()
+			close(entered)
+			<-release // 模拟首拉阻塞
+			return nil
+		},
+		cancelListenConfigFunc: func(p vo.ConfigParam) error {
+			if p.DataId != "k-late" || p.Group != "G" {
+				return errors.New("unexpected cancel key")
+			}
+			select {
+			case cancelCalled <- struct{}{}:
+			default:
+			}
+			return nil
+		},
+	}
+	cs, err := NewConfigStore(stub)
+	if err != nil {
+		t.Fatalf("NewConfigStore: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	errCh := make(chan error, 1)
+	consumerCalled := make(chan struct{}, 1)
+	go func() {
+		errCh <- cs.ListenConfig(ctx, "k-late", "G", func(string) {
+			select {
+			case consumerCalled <- struct{}{}:
+			default:
+			}
+		})
+	}()
+	<-entered
+
+	select {
+	case err := <-errCh:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("ListenConfig timeout err = %v, want context.DeadlineExceeded", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("ListenConfig blocked on SDK call past ctx deadline")
+	}
+
+	close(release) // 放行后台 Subscribe（迟到成功）
+
+	select {
+	case <-cancelCalled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("迟到成功的订阅未被清理：SDK CancelListenConfig 未被调用（监听泄漏）")
+	}
+
+	// 清理后即使 SDK 迟到派发，消费者回调也不得 ghost 触发。
+	mu.Lock()
+	cb := sdkOnChange
+	mu.Unlock()
+	if cb == nil {
+		t.Fatal("SDK ListenConfig was not called")
+	}
+	cb("ns", "G", "k-late", "v-after-timeout")
+	select {
+	case <-consumerCalled:
+		t.Fatal("超时清理后的回调 ghost：消费者 onChange 仍被调用")
+	default:
+	}
+
+	// 超时路径不得把句柄误记入本封装栈（否则后续 Stop 无从配对）。
+	cs.hMu.Lock()
+	handles := len(cs.handles)
+	cs.hMu.Unlock()
+	if handles != 0 {
+		t.Fatalf("timeout path recorded %d handles, want 0", handles)
+	}
+}
+
+// TestWithDiscovererClusters_ClonesInput 钉住 option 不持有调用方切片：
+// 构造后改写入参底层数组不得改变运行中 Discoverer 的查询集群。
+func TestWithDiscovererClusters_ClonesInput(t *testing.T) {
+	clusters := []string{"DC1", "DC2"}
+	d, err := NewDiscoverer(&stubNamingClient{}, WithDiscovererClusters(clusters...))
+	if err != nil {
+		t.Fatalf("NewDiscoverer: %v", err)
+	}
+	clusters[0] = "DC-HACKED"
+	if d.clusters[0] != "DC1" || d.clusters[1] != "DC2" {
+		t.Fatalf("WithDiscovererClusters aliases caller slice: got %v, want [DC1 DC2]", d.clusters)
+	}
+}
+
+// blockingSDKLikeNamingClient 在 sdkLikeNamingClient（真实指针身份注册/移除
+// 语义）之上让 Subscribe 卡在闸门上，供超时竞态测试确定性复现。
+type blockingSDKLikeNamingClient struct {
+	*sdkLikeNamingClient
+	subscribeEntered chan struct{}
+	subscribeRelease chan struct{}
+	unsubSignal      chan struct{}
+}
+
+func (c *blockingSDKLikeNamingClient) Subscribe(p *vo.SubscribeParam) error {
+	c.mu.Lock()
+	c.registered = append(c.registered, &p.SubscribeCallback)
+	c.mu.Unlock()
+	close(c.subscribeEntered)
+	<-c.subscribeRelease
+	return nil
+}
+
+func (c *blockingSDKLikeNamingClient) Unsubscribe(p *vo.SubscribeParam) error {
+	err := c.sdkLikeNamingClient.Unsubscribe(p)
+	select {
+	case c.unsubSignal <- struct{}{}:
+	default:
+	}
+	return err
+}
+
+func newBlockingSDKLike() *blockingSDKLikeNamingClient {
+	return &blockingSDKLikeNamingClient{
+		sdkLikeNamingClient: &sdkLikeNamingClient{},
+		subscribeEntered:    make(chan struct{}),
+		subscribeRelease:    make(chan struct{}),
+		unsubSignal:         make(chan struct{}, 8),
+	}
+}
+
+// TestSubscriber_Subscribe_TimeoutLateSuccessNoGhost 钉住：Subscribe 超时
+// 后后台 SDK 才成功挂上回调——param 指针必须先登记并按同一指针退订清理，
+// 否则回调 ghost 不死（#95 指针身份缺陷在超时路径复发）。
+func TestSubscriber_Subscribe_TimeoutLateSuccessNoGhost(t *testing.T) {
+	sdk := newBlockingSDKLike()
+	s, err := NewSubscriber(sdk)
+	if err != nil {
+		t.Fatalf("NewSubscriber: %v", err)
+	}
+	var calls atomic.Int32
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- s.Subscribe(ctx, "svc-late", func([]registry.Instance) { calls.Add(1) })
+	}()
+	<-sdk.subscribeEntered
+
+	select {
+	case err := <-errCh:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Subscribe timeout err = %v, want context.DeadlineExceeded", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Subscribe blocked on SDK call past ctx deadline")
+	}
+
+	close(sdk.subscribeRelease)
+	select {
+	case <-sdk.unsubSignal:
+	case <-time.After(5 * time.Second):
+		t.Fatal("迟到成功的 Subscribe 未被退订清理（SDK 回调 ghost 风险）")
+	}
+
+	sdk.mu.Lock()
+	remaining, grpcUnsub := len(sdk.registered), sdk.grpcUnsub
+	sdk.mu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("SDK wrapper remaining after late cleanup = %d, want 0", remaining)
+	}
+	if grpcUnsub != 1 {
+		t.Fatalf("gRPC-level unsubscribe fired %d times, want 1", grpcUnsub)
+	}
+
+	sdk.dispatch()
+	if got := calls.Load(); got != 0 {
+		t.Fatalf("超时清理后回调 ghost：dispatch 触发 %d 次", got)
+	}
+}
+
+// TestSubscriber_Subscribe_TimeoutThenUnsubscribe 钉住：超时后调用方仍可
+// 用 Unsubscribe 收尾（并发等待 pending 落定后复用同一指针移除），回调不
+// ghost、SDK wrapper 清空。
+func TestSubscriber_Subscribe_TimeoutThenUnsubscribe(t *testing.T) {
+	sdk := newBlockingSDKLike()
+	s, _ := NewSubscriber(sdk)
+	var calls atomic.Int32
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- s.Subscribe(ctx, "svc-timeout-unsub", func([]registry.Instance) { calls.Add(1) })
+	}()
+	<-sdk.subscribeEntered
+	if err := <-errCh; !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Subscribe timeout err = %v, want context.DeadlineExceeded", err)
+	}
+
+	unsubErr := make(chan error, 1)
+	go func() { unsubErr <- s.Unsubscribe(context.Background(), "svc-timeout-unsub") }()
+	close(sdk.subscribeRelease)
+
+	select {
+	case err := <-unsubErr:
+		if err != nil {
+			t.Fatalf("Unsubscribe: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Unsubscribe blocked waiting pending Subscribe result")
+	}
+
+	sdk.mu.Lock()
+	remaining := len(sdk.registered)
+	sdk.mu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("SDK wrapper remaining = %d, want 0 (timeout param pointer lost?)", remaining)
+	}
+	sdk.dispatch()
+	if got := calls.Load(); got != 0 {
+		t.Fatalf("超时后 Unsubscribe 未清掉回调 ghost：dispatch 触发 %d 次", got)
+	}
+}
+
+// TestSubscriber_Unsubscribe_ConcurrentSerialized 钉住并发 Unsubscribe 锁
+// 串行：第一个 SDK 退订阻塞期间，第二个 Unsubscribe 不得同时进入 SDK。
+func TestSubscriber_Unsubscribe_ConcurrentSerialized(t *testing.T) {
+	firstEntered := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	var inflight, maxInflight atomic.Int32
+	stub := &stubNamingClient{
+		unsubscribeFunc: func(p *vo.SubscribeParam) error {
+			cur := inflight.Add(1)
+			for {
+				prev := maxInflight.Load()
+				if cur <= prev || maxInflight.CompareAndSwap(prev, cur) {
+					break
+				}
+			}
+			if p.ServiceName == "svc-a" {
+				once.Do(func() { close(firstEntered) })
+				<-release
+			}
+			inflight.Add(-1)
+			return nil
+		},
+	}
+	s, _ := NewSubscriber(stub)
+	for _, svc := range []string{"svc-a", "svc-b"} {
+		if err := s.Subscribe(context.Background(), svc, func([]registry.Instance) {}); err != nil {
+			t.Fatalf("Subscribe %s: %v", svc, err)
+		}
+	}
+
+	errA := make(chan error, 1)
+	errB := make(chan error, 1)
+	go func() { errA <- s.Unsubscribe(context.Background(), "svc-a") }()
+	<-firstEntered
+	go func() { errB <- s.Unsubscribe(context.Background(), "svc-b") }()
+
+	select {
+	case err := <-errB:
+		t.Fatalf("concurrent Unsubscribe returned before first released (not serialized): %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if got := maxInflight.Load(); got != 1 {
+		t.Fatalf("concurrent SDK Unsubscribe inflight max = %d, want 1", got)
+	}
+	close(release)
+	select {
+	case err := <-errA:
+		if err != nil {
+			t.Fatalf("Unsubscribe svc-a: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Unsubscribe svc-a did not return")
+	}
+	select {
+	case err := <-errB:
+		if err != nil {
+			t.Fatalf("Unsubscribe svc-b: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Unsubscribe svc-b did not return")
+	}
+	if got := maxInflight.Load(); got != 1 {
+		t.Fatalf("concurrent SDK Unsubscribe inflight max = %d, want 1", got)
+	}
+}

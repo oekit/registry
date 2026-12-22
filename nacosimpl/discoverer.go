@@ -2,6 +2,7 @@ package nacos
 
 import (
 	"context"
+	"slices"
 
 	"github.com/nacos-group/nacos-sdk-go/v2/clients/naming_client"
 	"github.com/nacos-group/nacos-sdk-go/v2/model"
@@ -35,8 +36,11 @@ func WithDiscovererGroup(group string) DiscovererOption {
 
 // WithDiscovererClusters 设置发现器查询的集群列表。
 // 默认空（查询所有集群）。
+//
+// 入参深拷贝落库：持有调用方切片会被调用方后续复用/改写静默改变运行中
+// 发现器的查询范围（与 WithWatchServices 同口径）。
 func WithDiscovererClusters(clusters ...string) DiscovererOption {
-	return func(d *Discoverer) { d.clusters = clusters }
+	return func(d *Discoverer) { d.clusters = slices.Clone(clusters) }
 }
 
 // NewDiscoverer 创建基于 Nacos 的服务发现器。

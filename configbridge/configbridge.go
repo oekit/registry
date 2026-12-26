@@ -75,11 +75,23 @@ type Bridge struct {
 	// 入队）只拖住本 key 的推送，不跨 key 耦合——与原 per-Listen 交付锁
 	// 的隔离面等价。
 	//
+	// 生命周期（#415）：摘空不删除——在途的旧 relay 仍可能握着旧指针，
+	// 删后重建会让旧/新两代 relay 各持一把锁并发投递（#414/#415 同源）。
+	// 锁随 Bridge 整体（[Remove]/进程）释放；历史 key 粒度、单把锁极小。
+	//
 	// 锁序：全仓唯一嵌套方向是 dl → b.mu（#355）——派发锁内才取订阅快照，
 	// 回调在 dl 内执行、可回调 Subscribe/Unsubscribe 取 b.mu；反向不存在
 	// （lockFor 调用点一律「b.mu 取指针、释锁后取 dl」）⇒ 无 ABBA。
 	dispatches map[string]*sync.Mutex
-	nextID     Handle
+	// epochs 按 key 记录当前有效的底层 relay 代数（#415）：每次首订阅者
+	// 重新 Listen 递增，并随新 relay 闭包捕获。relay 取得派发锁后比对
+	// 代数，不等即旧代滞后投递（该 key 已摘空并重新 Listen），直接丢弃：
+	// 否则旧 relay 排在派发锁上（尚未取快照）时摘空重订阅，它拿到锁后会
+	// 快照到新代订阅者 ⇒ 新订阅者先收新值、后收旧值（#355 声称已修的
+	// 后果经表项回收窗口复活）。
+	epochs    map[string]uint64
+	nextEpoch uint64
+	nextID    Handle
 }
 
 type sub struct {
@@ -121,6 +133,7 @@ func newBridge(hooks Hooks) *Bridge {
 		bridged:    make(map[string]bool),
 		pending:    make(map[string]chan struct{}),
 		dispatches: make(map[string]*sync.Mutex),
+		epochs:     make(map[string]uint64),
 	}
 }
 
@@ -165,14 +178,20 @@ func (b *Bridge) Subscribe(dataID, group string, cb func(namespace, group, dataI
 		// 首订阅者：占位 + 自己的 sub 先入栈（table 状态先行），锁外做
 		// 可能含网络首拉的 hooks.Listen。等待者看到 pending 即等待，不会
 		// 在 Listen 结果未定时追加表项。
+		//
+		// 代数在锁内先递增并绑定到本次 relay（#415）：新 Listen 起，旧代
+		// relay 的滞后投递即失效（不得把旧值投给新代订阅者）。
 		ch := make(chan struct{})
 		b.pending[k] = ch
 		b.nextID++
 		id := b.nextID
+		b.nextEpoch++
+		epoch := b.nextEpoch
+		b.epochs[k] = epoch
 		b.subs[k] = append(b.subs[k], sub{id: id, cb: cb})
 		b.mu.Unlock()
 
-		err := b.hooks.Listen(dataID, group, b.makeRelay(dataID, group, k))
+		err := b.hooks.Listen(dataID, group, b.makeRelay(dataID, group, k, epoch))
 
 		b.mu.Lock()
 		delete(b.pending, k)
@@ -207,9 +226,10 @@ func (b *Bridge) Subscribe(dataID, group string, cb func(namespace, group, dataI
 // 无半取消语义）；成功才摘除 bridged 表项（第七轮审计 Lane-4#4：摘空即清、
 // 不留 false 哨兵），后续首订阅者会重新 Listen。
 //
-// 派发锁（dispatches）在 Cancel 成功前不摘除（registry#414）：Cancel 在途
-// 期间可能有旧 relay 正持有该锁执行慢回调，失败回滚后订阅与派发必须在同一
-// 把锁上串行；取消成功才随 bridged 一并回收（同一 b.mu 临界段）。
+// 派发锁（dispatches）永不随摘空删除（registry#414/#415）：Cancel 在途或
+// 取消成功瞬间仍可能有旧 relay 握着该锁执行慢回调，删后重建会让旧/新两代
+// relay 各持一把锁并发投递；锁回收交给 Bridge 整体释放（[Remove]）。旧代
+// relay 的滞后投递由 epochs 代数校验拦截（见 [Bridge.makeRelay]）。
 func (b *Bridge) Unsubscribe(dataID, group string, id Handle) error {
 	k := keyOf(dataID, group)
 
@@ -244,11 +264,11 @@ func (b *Bridge) Unsubscribe(dataID, group string, id Handle) error {
 		// 在途时抢先重新注册（pending 挡在 Listen 之前）。
 		//
 		// 第七轮审计 Lane-4#4：bridged 表项此前永不删除——摘空即清（不留
-		// false 哨兵）。per-key dispatches 互斥量的回收推迟到 Cancel **成功**
-		// 之后（registry#414）：此前在 Cancel 之前就 delete、失败分支又只
-		// 恢复 subs/bridged 而漏恢复 dispatches ⇒ 回滚后订阅仍在而派发锁已
-		// 丢，下一次推送经 lockFor 懒建的是另一把锁，与 Cancel 在途时仍握着
-		// 旧锁的慢回调并发，同 key 派发串行被击穿。
+		// false 哨兵）。per-key dispatches 互斥量不随摘空删除（registry#414/
+		// #415）：#414 是失败回滚漏恢复它；#415 是成功路径删掉它后，在途旧
+		// relay 仍握旧锁而重新 Listen 的 relay 经 lockFor 懒建新锁，两代并发
+		// 投递、旧值可落到新值之后——锁保留后两代共用同一把锁（严格串行），
+		// 旧代滞后投递由 epochs 代数校验丢弃（见 [Bridge.makeRelay]）。
 		ch := make(chan struct{})
 		b.pending[k] = ch
 		delete(b.subs, k)
@@ -263,11 +283,9 @@ func (b *Bridge) Unsubscribe(dataID, group string, id Handle) error {
 			// #251：Cancel 失败 → 监听仍在，回滚订阅表项与 bridged。
 			// removeLocked 摘的是栈尾（本句柄），此处按原位置放回语义等价：
 			// 该 key 已无其他订阅者，LIFO 顺序不承载额外契约。
-			// dispatches[k] 未被摘除（见上）⇒ 回滚后仍沿用原派发锁（#414）。
+			// dispatches/epochs 均未动 ⇒ 回滚后仍沿用原派发锁与代数（#414）。
 			b.subs[k] = append(b.subs[k], removed)
 			b.bridged[k] = true
-		} else {
-			delete(b.dispatches, k)
 		}
 		b.mu.Unlock()
 		close(ch)
@@ -310,7 +328,12 @@ func (b *Bridge) removeLocked(k string, id Handle) (sub, bool) {
 // 快照点与投递点可分离：两次连更里后到的推送可能先落地（旧值最后生效，
 // #127「快速连更按到达序投递」承诺未兑现），且投递用的是快照那一刻的订阅
 // 集合（已摘除的订阅者仍收到本次更新、新订阅者漏收本次更新）。
-func (b *Bridge) makeRelay(dataID, group, k string) ChangeFunc {
+//
+// 代数校验（#415）：epoch 是本 relay 注册时绑定的代（首订阅者每次 Listen
+// 递增）。取到派发锁后若 b.epochs[k] != epoch，说明本 relay 所属的底层
+// 监听已被摘空并重新 Listen：本次调用是旧代滞后投递，丢弃——既避免旧值
+// 投给新代订阅者，也避免它排在派发锁上、拿到锁后快照到新代订阅者。
+func (b *Bridge) makeRelay(dataID, group, k string, epoch uint64) ChangeFunc {
 	return func(namespace, _, _, data string) {
 		// ① 先取派发锁指针：b.mu 只护表状态，取完指针即释放，绝不在持有
 		//    b.mu 时取 dl（锁序恒为 dl → b.mu，无 ABBA）。
@@ -324,6 +347,10 @@ func (b *Bridge) makeRelay(dataID, group, k string) ChangeFunc {
 		// ② 订阅快照在派发锁**内**取（#355）：快照点与投递点同临界段 ⇒
 		//    投递序 = 快照序；投递用的订阅集合与投递时刻一致。
 		b.mu.Lock()
+		if b.epochs[k] != epoch {
+			b.mu.Unlock()
+			return // #415：旧代 relay 的滞后投递（该 key 已摘空并重新 Listen），丢弃
+		}
 		list := make([]func(namespace, group, dataID, data string), len(b.subs[k]))
 		for i, s := range b.subs[k] {
 			list[i] = s.cb

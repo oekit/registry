@@ -798,3 +798,142 @@ func TestCleanedTablesResubscribeRebuilds(t *testing.T) {
 		t.Fatalf("派发后收尾仍应全表回收（含 dispatches 懒建项）, residual=%d", residual)
 	}
 }
+
+// TestUnsubscribeCancelFailureRollbackKeepsDispatchLock 是 registry#414 的
+// 回归钉：Unsubscribe 曾在调 hooks.Cancel **之前**就 delete(dispatches, k)，
+// Cancel 失败回滚只恢复 subs/bridged 而漏恢复派发锁——失败后同一 key 的下一次
+// 推送经 lockFor 懒建出新的互斥量，与 Cancel 在途时仍握着旧锁的慢回调并发。
+// 修复后 Cancel 成功前不摘派发锁：失败回滚前后 lockFor(k) 必须返回同一指针。
+func TestUnsubscribeCancelFailureRollbackKeepsDispatchLock(t *testing.T) {
+	fk := &fakeBackend{}
+	b := New(fk.hooks())
+
+	var got []string
+	h, err := b.Subscribe("d", "g", func(_, _, _, s string) { got = append(got, s) })
+	if err != nil {
+		t.Fatalf("Subscribe: %v", err)
+	}
+	k := keyOf("d", "g")
+
+	// 推送一次让 relay 经 lockFor 懒建派发锁（lockFor 之前的 dispatches 无该 key）。
+	fk.push("v0")
+	b.mu.Lock()
+	before := b.dispatches[k]
+	b.mu.Unlock()
+	if before == nil {
+		t.Fatal("setup: 推送后应有 dispatches[k]")
+	}
+
+	fk.mu.Lock()
+	fk.cancelErr = errors.New("cancel boom")
+	fk.mu.Unlock()
+	if uerr := b.Unsubscribe("d", "g", h); uerr == nil {
+		t.Fatal("Cancel 失败必须上抛错误")
+	}
+
+	// 失败回滚后派发锁必须原样保留（同一指针），不得换新锁。
+	b.mu.Lock()
+	after := b.lockFor(k)
+	b.mu.Unlock()
+	if after != before {
+		t.Fatalf("#414: Cancel 失败回滚后 lockFor(k) 换成了新互斥量（before=%p after=%p）——同 key 派发锁丢失", before, after)
+	}
+
+	// 回滚后的订阅仍有效且沿用同一把锁派发。
+	fk.push("v1")
+	if len(got) != 2 || got[1] != "v1" {
+		t.Fatalf("Cancel 失败回滚后订阅应继续投递 v1, got=%v", got)
+	}
+
+	// 取消恢复后重试成功：派发锁随 Cancel 成功一并回收（Lane-4#4 语义保留）。
+	fk.mu.Lock()
+	fk.cancelErr = nil
+	fk.mu.Unlock()
+	if uerr := b.Unsubscribe("d", "g", h); uerr != nil {
+		t.Fatalf("Cancel 恢复后重试应成功: %v", uerr)
+	}
+	b.mu.Lock()
+	_, retained := b.dispatches[k]
+	b.mu.Unlock()
+	if retained {
+		t.Error("Cancel 成功后 dispatches 表项应回收")
+	}
+}
+
+// TestUnsubscribeCancelFailureRollbackSerialDispatch 是 registry#414 的并发
+// 回归钉：快速路径上「旧回调阻塞持锁 → 末订阅者 Unsubscribe 且 Cancel 失败
+// 回滚 → 新推送」不得同 key 并行投递。修复前失败回滚丢了 dispatches[k]，
+// 新推送的 relay 经 lockFor 懒建新锁，与仍阻塞在旧锁上的回调并发进入。
+func TestUnsubscribeCancelFailureRollbackSerialDispatch(t *testing.T) {
+	fk := &fakeBackend{}
+	b := New(fk.hooks())
+
+	var inCB, maxIn atomic.Int32
+	entered := make(chan string, 4)
+	releaseV1 := make(chan struct{})
+	h, err := b.Subscribe("d", "g", func(_, _, _, s string) {
+		cur := inCB.Add(1)
+		for {
+			prev := maxIn.Load()
+			if cur <= prev || maxIn.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		entered <- s
+		if s == "v1" {
+			<-releaseV1
+		}
+		inCB.Add(-1)
+	})
+	if err != nil {
+		t.Fatalf("Subscribe: %v", err)
+	}
+
+	push1Done := make(chan struct{})
+	go func() {
+		defer close(push1Done)
+		fk.push("v1")
+	}()
+	if s := <-entered; s != "v1" {
+		t.Fatalf("setup: 首次回调收到 %q, want v1", s)
+	}
+
+	// v1 回调仍阻塞（持有派发锁）时摘最后一个订阅者，并令 Cancel 失败回滚。
+	fk.mu.Lock()
+	fk.cancelErr = errors.New("cancel boom")
+	fk.mu.Unlock()
+	if uerr := b.Unsubscribe("d", "g", h); uerr == nil {
+		t.Fatal("Cancel 失败必须上抛错误")
+	}
+
+	push2Done := make(chan struct{})
+	go func() {
+		defer close(push2Done)
+		fk.push("v2")
+	}()
+
+	// 串行契约：v1 未返回前 v2 不得进入订阅者回调。
+	early := false
+	select {
+	case s := <-entered:
+		early = true
+		_ = s
+	case <-time.After(150 * time.Millisecond):
+	}
+
+	close(releaseV1)
+	if !early {
+		if s := <-entered; s != "v2" {
+			t.Errorf("回滚后新推送应投递 v2, got %q", s)
+		}
+	}
+	<-push1Done
+	<-push2Done
+
+	if early {
+		t.Fatalf("#414: 回滚后的新推送在旧回调未返回时并发进入（峰值并发=%d）——dispatches[k] 回滚丢失后 lockFor 懒建了新锁", maxIn.Load())
+	}
+	if got := maxIn.Load(); got != 1 {
+		t.Fatalf("同 key 派发必须串行, 并发峰值=%d", got)
+	}
+}

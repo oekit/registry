@@ -205,8 +205,11 @@ func (b *Bridge) Subscribe(dataID, group string, cb func(namespace, group, dataI
 // 锁外 Cancel、失败不回滚：句柄从表里永久消失而底层监听仍活着，订阅变成
 // 无主泄漏（谁也无法再摘）。失败按「监听未取消」处理（SDK CancelListenConfig
 // 无半取消语义）；成功才摘除 bridged 表项（第七轮审计 Lane-4#4：摘空即清、
-// 不留 false 哨兵，per-key dispatches 互斥量同批回收），后续首订阅者会重新
-// Listen 并按懒初始化重建派发锁。
+// 不留 false 哨兵），后续首订阅者会重新 Listen。
+//
+// 派发锁（dispatches）在 Cancel 成功前不摘除（registry#414）：Cancel 在途
+// 期间可能有旧 relay 正持有该锁执行慢回调，失败回滚后订阅与派发必须在同一
+// 把锁上串行；取消成功才随 bridged 一并回收（同一 b.mu 临界段）。
 func (b *Bridge) Unsubscribe(dataID, group string, id Handle) error {
 	k := keyOf(dataID, group)
 
@@ -236,21 +239,20 @@ func (b *Bridge) Unsubscribe(dataID, group string, id Handle) error {
 			return nil
 		}
 
-		// 最后一个订阅者：本地表项先落定（key 清空、bridged/dispatches 同步
-		// 回收），占位后锁外调可能含网络调用的 hooks.Cancel（#250）。等待者
-		// 不会在 Cancel 在途时抢先重新注册（pending 挡在 Listen 之前）。
+		// 最后一个订阅者：本地表项先落定（key 清空、bridged 回收），占位后
+		// 锁外调可能含网络调用的 hooks.Cancel（#250）。等待者不会在 Cancel
+		// 在途时抢先重新注册（pending 挡在 Listen 之前）。
 		//
-		// 第七轮审计 Lane-4#4：per-key dispatches 互斥量与 bridged 表项此前
-		// 永不删除——反复增删同 key 的长驻进程里表项只增不减（慢泄漏）。摘空
-		// 即清：delete 均在本 b.mu 临界段内、与 relay 的 lockFor 读取互斥；
-		// 后续再注册按既有懒初始化路径重建（lockFor 懒建 / 首订阅者 Listen
-		// 后置 bridged），语义与首次构造完全一致。Cancel 失败回滚时按原样
-		// 恢复（下方 err 分支）。
+		// 第七轮审计 Lane-4#4：bridged 表项此前永不删除——摘空即清（不留
+		// false 哨兵）。per-key dispatches 互斥量的回收推迟到 Cancel **成功**
+		// 之后（registry#414）：此前在 Cancel 之前就 delete、失败分支又只
+		// 恢复 subs/bridged 而漏恢复 dispatches ⇒ 回滚后订阅仍在而派发锁已
+		// 丢，下一次推送经 lockFor 懒建的是另一把锁，与 Cancel 在途时仍握着
+		// 旧锁的慢回调并发，同 key 派发串行被击穿。
 		ch := make(chan struct{})
 		b.pending[k] = ch
 		delete(b.subs, k)
 		delete(b.bridged, k)
-		delete(b.dispatches, k)
 		b.mu.Unlock()
 
 		err := b.hooks.Cancel(dataID, group)
@@ -261,8 +263,11 @@ func (b *Bridge) Unsubscribe(dataID, group string, id Handle) error {
 			// #251：Cancel 失败 → 监听仍在，回滚订阅表项与 bridged。
 			// removeLocked 摘的是栈尾（本句柄），此处按原位置放回语义等价：
 			// 该 key 已无其他订阅者，LIFO 顺序不承载额外契约。
+			// dispatches[k] 未被摘除（见上）⇒ 回滚后仍沿用原派发锁（#414）。
 			b.subs[k] = append(b.subs[k], removed)
 			b.bridged[k] = true
+		} else {
+			delete(b.dispatches, k)
 		}
 		b.mu.Unlock()
 		close(ch)

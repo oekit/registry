@@ -3,6 +3,12 @@
 由 oekit/registry v0.5.0 拆分而来（Nacos SPI 实现独立成模块——nacos-sdk 重依赖
 隔离在此，registry 根仓回归零第三方依赖）。
 
+## [v0.3.6] — 2026-12-26
+
+- 随本次 train 一并发布（只发嵌套模块，父模块本次不发版）（registry#422）
+
+关联问题单：registry#422。
+
 ## [v0.3.5] — 2026-12-23
 
 - 跟随 registry v0.12.1 发版（release_train 嵌套 train）

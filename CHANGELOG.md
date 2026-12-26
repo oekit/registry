@@ -1,3 +1,9 @@
+## [nacosimpl/v0.3.6] — 2026-12-26
+
+- 修复 nacosimpl Subscribe 取消清理分支用裸 context.Background() 同步退订导致调用方被 SDK 拖住：清理步改受调用方 ctx 预算约束（#416、#422）
+
+关联问题单：registry#422。
+
 ## [v0.12.2] — 2026-12-26
 
 - 修复 configbridge 派发锁在 Unsubscribe 回滚/摘空窗口丢失与新旧 relay 并发投递（加代数校验拦旧代滞后投递）；修复 nacosimpl Subscriber.Subscribe 的 canceled 清理退订改用调用方 ctx 预算（#414 #415 #416）

@@ -2240,3 +2240,101 @@ func TestSubscriber_Unsubscribe_ConcurrentSerialized(t *testing.T) {
 		t.Fatalf("concurrent SDK Unsubscribe inflight max = %d, want 1", got)
 	}
 }
+
+// TestSubscriber_Subscribe_CanceledCleanupHonorsCallerCtx 是 registry#416 的
+// 回归钉：Subscribe 的 SDK 调用已被并发 Unsubscribe 认领（p.canceled=true）
+// 后 SDK Subscribe 成功 ⇒ 走 canceled 清理分支。修复前该分支用裸
+// context.Background() 在调用方 goroutine 上同步执行 SDK Unsubscribe：调用方
+// 给 Subscribe 的 ctx 预算到期后仍随挂起的 SDK Unsubscribe 无限阻塞。修复后
+// 清理走调用方 ctx 竞速，预算到点即返回，pending 保留给并发 Unsubscribe 以
+// 同一指针重试收尾。
+func TestSubscriber_Subscribe_CanceledCleanupHonorsCallerCtx(t *testing.T) {
+	subEntered := make(chan struct{})
+	subRelease := make(chan struct{})
+	unsubEntered := make(chan struct{})
+	unsubRelease := make(chan struct{})
+	var unsubOnce sync.Once
+	stub := &stubNamingClient{
+		subscribeFunc: func(_ *vo.SubscribeParam) error {
+			close(subEntered)
+			<-subRelease
+			return nil
+		},
+		unsubscribeFunc: func(_ *vo.SubscribeParam) error {
+			unsubOnce.Do(func() { close(unsubEntered) })
+			<-unsubRelease
+			return nil
+		},
+	}
+	s, err := NewSubscriber(stub)
+	if err != nil {
+		t.Fatalf("NewSubscriber: %v", err)
+	}
+
+	const budget = 150 * time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
+	defer cancel()
+
+	subDone := make(chan error, 1)
+	go func() {
+		subDone <- s.Subscribe(ctx, "svc-budget", func([]registry.Instance) {})
+	}()
+	<-subEntered
+
+	// 并发 Unsubscribe 认领在途注册（p.canceled=true）后等 p.done。
+	unsubDone := make(chan error, 1)
+	go func() { unsubDone <- s.Unsubscribe(context.Background(), "svc-budget") }()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		s.mu.Lock()
+		claimed := false
+		for _, p := range s.pending["svc-budget"] {
+			if p.canceled {
+				claimed = true
+			}
+		}
+		s.mu.Unlock()
+		if claimed {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("setup: 并发 Unsubscribe 未认领在途注册")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	close(subRelease) // SDK Subscribe 返回成功 → 进入 canceled 清理分支
+	select {
+	case <-unsubEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("canceled 清理分支未调用 SDK Unsubscribe")
+	}
+
+	// 关键断言：清理中的 SDK Unsubscribe 仍挂起，但调用方 ctx 预算到期后
+	// Subscribe 必须及时返回（不得被清理拖住）。
+	select {
+	case err := <-subDone:
+		if err != nil {
+			t.Fatalf("canceled 清理被 ctx 预算打断时 Subscribe 应返回 nil（清理留给 Unsubscribe 重试）: %v", err)
+		}
+	case <-time.After(budget + 2*time.Second):
+		t.Fatal("#416: Subscribe 被 canceled 清理的 SDK Unsubscribe 拖住（裸 Background，调用方 ctx 预算失效）")
+	}
+
+	// 放行 SDK 退订：并发 Unsubscribe 复用同一指针重试并收尾。
+	close(unsubRelease)
+	select {
+	case err := <-unsubDone:
+		if err != nil {
+			t.Fatalf("Unsubscribe: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Unsubscribe 未能在清理放行后收尾")
+	}
+	s.mu.Lock()
+	pendingLeft := len(s.pending["svc-budget"])
+	subsLeft := len(s.subs["svc-budget"])
+	s.mu.Unlock()
+	if pendingLeft != 0 || subsLeft != 0 {
+		t.Fatalf("收尾后残留 pending=%d subs=%d, want 0/0", pendingLeft, subsLeft)
+	}
+}

@@ -205,6 +205,12 @@ func NewSubscriber(client naming_client.INamingClient, opts ...SubscriberOption)
 // 指针在发起 SDK 调用前先登记进 pending 表，且超时后由后台等待 SDK 结果：
 // 若迟到成功则立即用同一 param 指针退订清理（失败则留给并发/后续
 // Unsubscribe 重试），不再把指针随超时返回一起丢掉导致回调 ghost 不死。
+//
+// 并发 Unsubscribe 认领后的 canceled 清理同样受调用方 ctx 预算约束（#416）：
+// 清理退订走 invokeWithCtxErr 竞速（与 Unsubscribe 同口径），预算到期即
+// 返回而不是在调用方 goroutine 上随挂起的 SDK Unsubscribe 无限阻塞；清理被
+// 打断时保留 pending 条目（cleaned=false），由并发/后续 Unsubscribe 复用同一
+// param 指针重试。
 func (s *Subscriber) Subscribe(ctx context.Context, serviceName string, cb func([]registry.Instance)) error {
 	ctx = contextx.OrBackground(ctx)
 	if err := ctx.Err(); err != nil {
@@ -292,7 +298,12 @@ func (s *Subscriber) Subscribe(ctx context.Context, serviceName string, cb func(
 		}
 		s.mu.Unlock()
 
-		uerr := s.unsubscribeParam(context.Background(), param)
+		// 清理退订使用调用方 ctx（#416）：此前用 context.Background() 在
+		// 调用方 goroutine 上同步执行，调用方给 Subscribe 的超时预算到期后
+		// 仍随挂起的 SDK Unsubscribe 无限阻塞。改用 ctx 竞速后预算到点即
+		// 返回；清理被打断则保留 pending（cleaned=false）留给并发/后续
+		// Unsubscribe 以同一指针重试（下方 uerr != nil 分支）。
+		uerr := s.unsubscribeParam(ctx, param)
 		s.mu.Lock()
 		p.err = nil
 		if uerr != nil {

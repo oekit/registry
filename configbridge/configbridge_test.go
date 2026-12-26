@@ -689,12 +689,12 @@ func TestRemoveDropsBridge(t *testing.T) {
 	}
 }
 
-// TestUnsubscribeCleansInternalTables 是第七轮审计 Lane-4#4 的回归钉：
-// per-key dispatches 派发互斥量与 bridged 表项此前永不删除——反复增删同 key
-// 的长驻进程（动态注册/注销监听）里表项只增不减（慢泄漏）。摘空即清：
-// 最后一个订阅者离开时 subs/bridged/dispatches 三张表对该 key 全部回收
-// （白盒断言 len == 0，仓内测试为同包白盒惯例）；另一 key 仍活跃时其表项
-// 不受影响，且回收后再注册走既有懒初始化路径、行为与首次构造一致。
+// TestUnsubscribeCleansInternalTables 是第七轮审计 Lane-4#4 的回归钉
+// （按 registry#414/#415 修订）：最后一个订阅者离开时 subs/bridged/pending
+// 三张表对该 key 全部回收（白盒断言，仓内测试为同包白盒惯例）；但 per-key
+// dispatches 派发互斥量（及 epochs 代数项）**不随摘空删除**——在途旧 relay
+// 仍可能握着旧锁，删后重建会让旧/新两代 relay 各持一把锁并发投递。另一 key
+// 仍活跃时其表项不受影响。
 func TestUnsubscribeCleansInternalTables(t *testing.T) {
 	fk := &fakeBackend{}
 	b := New(fk.hooks())
@@ -716,6 +716,8 @@ func TestUnsubscribeCleansInternalTables(t *testing.T) {
 		if err != nil {
 			t.Fatalf("round %d Subscribe: %v", i, err)
 		}
+		// 推送一次让 relay 经 lockFor 懒建派发锁（验证其摘空后仍保留）。
+		fk.push("v")
 		if err := b.Unsubscribe("d", "g", h); err != nil {
 			t.Fatalf("round %d Unsubscribe: %v", i, err)
 		}
@@ -729,16 +731,20 @@ func TestUnsubscribeCleansInternalTables(t *testing.T) {
 	if _, ok := b.subs[keyOf("nd", "g")]; !ok {
 		t.Error("邻居 key 的订阅表项不得被误删")
 	}
-	// 摘空的 key 在三张表里都不得驻留（白盒按 key 断言；邻居 key 的
-	// bridged 表项仍活跃、合法保留）。
+	// subs/bridged/pending 对摘空的 key 不得驻留（白盒按 key 断言；邻居 key
+	// 的 bridged 表项仍活跃、合法保留）。
 	if _, ok := b.bridged[keyOf("d", "g")]; ok {
 		t.Error("Lane-4#4: 摘空后 bridged 表项应回收（此前 false 哨兵永驻）")
 	}
 	if _, ok := b.bridged[keyOf("nd", "g")]; !ok {
 		t.Error("邻居 key 的 bridged 表项不得被误删")
 	}
-	if _, ok := b.dispatches[keyOf("d", "g")]; ok {
-		t.Error("Lane-4#4: 摘空后 dispatches 派发互斥量应回收（此前永不删除）")
+	// 派发锁与代数项按 registry#415 保留（跨代共用同一把锁），不随摘空回收。
+	if _, ok := b.dispatches[keyOf("d", "g")]; !ok {
+		t.Error("#415: 摘空后 dispatches 派发互斥量应保留（跨代共用同一把锁，删后重建会让两代并发）")
+	}
+	if _, ok := b.dispatches[keyOf("nd", "g")]; ok {
+		t.Error("未被推送过的邻居 key 不应凭空产生 dispatches 表项")
 	}
 	if len(b.pending) != 0 {
 		t.Errorf("pending 占位应全部收口, got %d", len(b.pending))
@@ -746,8 +752,9 @@ func TestUnsubscribeCleansInternalTables(t *testing.T) {
 }
 
 // TestCleanedTablesResubscribeRebuilds 钉住回收后的重建语义：表项
-// 摘空清理后再订阅必须走既有懒初始化路径——重新 Listen 底层、派发锁重建、
-// 推送照常投递（回收不得改变首次构造的行为）。
+// 摘空清理后再订阅必须走既有懒初始化路径——重新 Listen 底层、推送照常
+// 投递；派发锁保留同一把（registry#415：跨代共用，保证摘空重订阅窗口里
+// 旧在途 relay 与新 relay 仍严格串行）。
 func TestCleanedTablesResubscribeRebuilds(t *testing.T) {
 	fk := &fakeBackend{}
 	b := New(fk.hooks())
@@ -790,12 +797,21 @@ func TestCleanedTablesResubscribeRebuilds(t *testing.T) {
 		t.Fatalf("收尾 Unsubscribe: %v", err)
 	}
 
-	// 再订阅产生过派发锁（relay lockFor 懒建）——收尾后同样必须回收。
+	// 表项回收面：subs/bridged/pending 收口；派发锁与代数项不随摘空删除
+	// （registry#414/#415：在途旧 relay 仍可能握锁，重建会让两代各持一把锁）。
 	b.mu.Lock()
-	residual := len(b.subs) + len(b.bridged) + len(b.dispatches) + len(b.pending)
+	residual := len(b.subs) + len(b.bridged) + len(b.pending)
+	dlAfter := b.dispatches[keyOf("d", "g")]
+	epochAfter := b.epochs[keyOf("d", "g")]
 	b.mu.Unlock()
 	if residual != 0 {
-		t.Fatalf("派发后收尾仍应全表回收（含 dispatches 懒建项）, residual=%d", residual)
+		t.Fatalf("派发后收尾 subs/bridged/pending 应全部回收, residual=%d", residual)
+	}
+	if dlAfter == nil {
+		t.Fatal("#415: 摘空后 dispatches 派发锁应保留（跨代共用同一把锁）")
+	}
+	if epochAfter == 0 {
+		t.Fatal("#415: 摘空后 epochs 代数项应保留（旧代 relay 比对用）")
 	}
 }
 
@@ -845,7 +861,8 @@ func TestUnsubscribeCancelFailureRollbackKeepsDispatchLock(t *testing.T) {
 		t.Fatalf("Cancel 失败回滚后订阅应继续投递 v1, got=%v", got)
 	}
 
-	// 取消恢复后重试成功：派发锁随 Cancel 成功一并回收（Lane-4#4 语义保留）。
+	// 取消恢复后重试成功：派发锁不随摘空回收（registry#415：在途旧 relay
+	// 仍可能握锁，删后重建会让两代各持一把锁并发）——仍为同一指针。
 	fk.mu.Lock()
 	fk.cancelErr = nil
 	fk.mu.Unlock()
@@ -853,10 +870,10 @@ func TestUnsubscribeCancelFailureRollbackKeepsDispatchLock(t *testing.T) {
 		t.Fatalf("Cancel 恢复后重试应成功: %v", uerr)
 	}
 	b.mu.Lock()
-	_, retained := b.dispatches[k]
+	afterSuccess := b.dispatches[k]
 	b.mu.Unlock()
-	if retained {
-		t.Error("Cancel 成功后 dispatches 表项应回收")
+	if afterSuccess != before {
+		t.Errorf("#415: Cancel 成功后 dispatches 派发锁应保留为同一指针（before=%p after=%p）", before, afterSuccess)
 	}
 }
 
@@ -935,5 +952,196 @@ func TestUnsubscribeCancelFailureRollbackSerialDispatch(t *testing.T) {
 	}
 	if got := maxIn.Load(); got != 1 {
 		t.Fatalf("同 key 派发必须串行, 并发峰值=%d", got)
+	}
+}
+
+// TestSameKeyDispatchSerialAcrossResubscribe 是 registry#415 的回归钉（并发
+// 投递面）：最后一个订阅者 Unsubscribe 成功后旧 relay 仍可能在途持有派发锁
+// 执行慢回调；重新订阅产生的新 relay 此前经 lockFor 懒建了**另一把**锁，
+// 两代 relay 并发投递。修复后派发锁跨代共用：旧回调未返回前新订阅者的回调
+// 不得进入。
+func TestSameKeyDispatchSerialAcrossResubscribe(t *testing.T) {
+	var mu sync.Mutex
+	var relays []ChangeFunc
+	hooks := Hooks{
+		Listen: func(_, _ string, onChange ChangeFunc) error {
+			mu.Lock()
+			relays = append(relays, onChange)
+			mu.Unlock()
+			return nil
+		},
+		Cancel: func(_, _ string) error { return nil },
+	}
+	b := New(hooks)
+
+	var inCB, maxIn atomic.Int32
+	entered := make(chan string, 4)
+	releaseA := make(chan struct{})
+	doneA := make(chan struct{})
+	hA, err := b.Subscribe("d", "g", func(_, _, _, s string) {
+		cur := inCB.Add(1)
+		for {
+			prev := maxIn.Load()
+			if cur <= prev || maxIn.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		entered <- s
+		if s == "v1" {
+			<-releaseA
+			close(doneA)
+		}
+		inCB.Add(-1)
+	})
+	if err != nil {
+		t.Fatalf("Subscribe A: %v", err)
+	}
+	mu.Lock()
+	relay1 := relays[0]
+	mu.Unlock()
+
+	push1Done := make(chan struct{})
+	go func() {
+		defer close(push1Done)
+		relay1("ns", "g", "d", "v1")
+	}()
+	if s := <-entered; s != "v1" {
+		t.Fatalf("setup: A 回调收到 %q, want v1", s)
+	}
+
+	// A 的回调仍阻塞（占住旧派发锁）时摘除最后一个订阅者（Cancel 成功），
+	// 再立刻重新订阅 B：桥重新 Listen，新的 relay 闭包注册。
+	if uerr := b.Unsubscribe("d", "g", hA); uerr != nil {
+		t.Fatalf("Unsubscribe A: %v", uerr)
+	}
+	var gotB []string
+	if _, err := b.Subscribe("d", "g", func(_, _, _, s string) {
+		cur := inCB.Add(1)
+		for {
+			prev := maxIn.Load()
+			if cur <= prev || maxIn.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		entered <- s
+		gotB = append(gotB, s)
+		inCB.Add(-1)
+	}); err != nil {
+		t.Fatalf("Subscribe B: %v", err)
+	}
+	mu.Lock()
+	relay2 := relays[len(relays)-1]
+	mu.Unlock()
+
+	push2Done := make(chan struct{})
+	go func() {
+		defer close(push2Done)
+		relay2("ns", "g", "d", "v2")
+	}()
+
+	// 串行契约：A 的回调未返回前 B 的回调不得进入。
+	early := false
+	select {
+	case <-entered:
+		early = true
+	case <-time.After(200 * time.Millisecond):
+	}
+
+	close(releaseA)
+	<-doneA
+	if !early {
+		if s := <-entered; s != "v2" {
+			t.Errorf("重订阅后 B 应收到 v2, got %q", s)
+		}
+	}
+	<-push1Done
+	<-push2Done
+
+	if early {
+		t.Fatalf("#415: 摘空重订阅后同 key 派发并发（峰值并发=%d）——旧 relay 仍握旧派发锁、新 relay 经 lockFor 懒建了新锁", maxIn.Load())
+	}
+	if got := maxIn.Load(); got != 1 {
+		t.Fatalf("同 key 派发必须串行, 并发峰值=%d", got)
+	}
+	if len(gotB) != 1 || gotB[0] != "v2" {
+		t.Errorf("新订阅者 B 收到 %v, want [v2]", gotB)
+	}
+}
+
+// TestStaleRelayDropsAfterResubscribe 是 registry#415 的回归钉（旧值后到/
+// 乱序面）：旧 relay 的一次调用排在派发锁上（尚未取订阅快照）时摘空、重新
+// 订阅并投递新值；旧 relay 随后拿到锁若快照到**新代**订阅者，就会把旧值
+// 投到新值之后。修复后 relay 携带注册时的代数，取得锁后比对不相等即丢弃。
+func TestStaleRelayDropsAfterResubscribe(t *testing.T) {
+	var mu sync.Mutex
+	var relays []ChangeFunc
+	hooks := Hooks{
+		Listen: func(_, _ string, onChange ChangeFunc) error {
+			mu.Lock()
+			relays = append(relays, onChange)
+			mu.Unlock()
+			return nil
+		},
+		Cancel: func(_, _ string) error { return nil },
+	}
+	b := New(hooks)
+	k := keyOf("d", "g")
+
+	hA, err := b.Subscribe("d", "g", func(_, _, _, _ string) {
+		t.Error("已摘除的订阅者 A 不得再收到投递")
+	})
+	if err != nil {
+		t.Fatalf("Subscribe A: %v", err)
+	}
+	mu.Lock()
+	relay1 := relays[0]
+	mu.Unlock()
+
+	// 持住派发锁，让旧 relay 的调用排在 dl.Lock() 上（尚未取快照）。
+	dl := holdDispatchLock(b, k)
+
+	staleDone := make(chan struct{})
+	go func() {
+		defer close(staleDone)
+		relay1("ns", "g", "d", "v1-stale")
+	}()
+	for range 32 {
+		runtime.Gosched()
+	}
+
+	// 摘掉旧订阅者（Cancel 成功）→ 重新订阅 B（新代 relay）。
+	if uerr := b.Unsubscribe("d", "g", hA); uerr != nil {
+		t.Fatalf("Unsubscribe A: %v", uerr)
+	}
+	bGot := make(chan string, 4)
+	if _, err := b.Subscribe("d", "g", func(_, _, _, s string) {
+		bGot <- s
+	}); err != nil {
+		t.Fatalf("Subscribe B: %v", err)
+	}
+	mu.Lock()
+	relay2 := relays[len(relays)-1]
+	mu.Unlock()
+
+	// 新代 relay 也被同一把保留的派发锁挡在 dl.Lock() 上（#415：锁不重建）。
+	newDone := make(chan struct{})
+	go func() {
+		defer close(newDone)
+		relay2("ns", "g", "d", "v2")
+	}()
+	for range 32 {
+		runtime.Gosched()
+	}
+	dl.Unlock()
+	<-staleDone
+	<-newDone
+
+	close(bGot)
+	var got []string
+	for s := range bGot {
+		got = append(got, s)
+	}
+	if !slices.Equal(got, []string{"v2"}) {
+		t.Fatalf("#415: 新订阅者 B 收到 %v, want [v2]（旧代 relay 的滞后投递必须丢弃，不得落在新值之后）", got)
 	}
 }

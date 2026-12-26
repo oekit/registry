@@ -1,3 +1,9 @@
+## [v0.12.2] — 2026-12-26
+
+- 修复 configbridge 派发锁在 Unsubscribe 回滚/摘空窗口丢失与新旧 relay 并发投递（加代数校验拦旧代滞后投递）；修复 nacosimpl Subscriber.Subscribe 的 canceled 清理退订改用调用方 ctx 预算（#414 #415 #416）
+
+关联问题单：registry#414、registry#415、registry#416。
+
 ## [nacosimpl/v0.3.5] — 2026-12-23
 
 - fix(nacosimpl): ConfigStore.ListenConfig/Subscriber.Subscribe ctx 超时后后台清理迟到订阅（防监听泄漏/回调 ghost）；WithDiscovererClusters clone 入参

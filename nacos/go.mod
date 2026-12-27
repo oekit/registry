@@ -12,14 +12,14 @@ go 1.26.0
 // 隔离方向是「父←子」：只 import 父仓的消费者不会拉进本模块的重依赖。
 require (
 	github.com/nacos-group/nacos-sdk-go/v2 v2.3.6
-	github.com/oekit/core v0.25.2
-	github.com/oekit/logx v0.19.1
-	github.com/oekit/pkg v0.91.0
+	github.com/oekit/core v0.25.3
+	github.com/oekit/logx v0.19.2
+	github.com/oekit/pkg v0.93.1
 	gopkg.in/yaml.v3 v3.0.1
 )
 
 require (
-	github.com/oekit/concurrency v0.55.2
+	github.com/oekit/concurrency v0.55.3
 	github.com/oekit/registry v0.12.2
 )
 

@@ -167,9 +167,9 @@ func WithSubscriberGroup(group string) SubscriberOption {
 
 // NewSubscriber 创建基于 Nacos 的服务订阅器。
 //
-// 必须传入非 nil 的 namingClient，否则返回 ErrNilClient。
+// 必须传入非 nil 的 namingClient，否则返回 ErrNilClient（typed-nil 同拒，#429）。
 func NewSubscriber(client naming_client.INamingClient, opts ...SubscriberOption) (*Subscriber, error) {
-	if client == nil {
+	if isNilInterface(client) {
 		return nil, ErrNilClient
 	}
 	s := &Subscriber{

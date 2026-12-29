@@ -45,9 +45,9 @@ func WithDiscovererClusters(clusters ...string) DiscovererOption {
 
 // NewDiscoverer 创建基于 Nacos 的服务发现器。
 //
-// 必须传入非 nil 的 namingClient，否则返回 ErrNilClient。
+// 必须传入非 nil 的 namingClient，否则返回 ErrNilClient（typed-nil 同拒，#429）。
 func NewDiscoverer(client naming_client.INamingClient, opts ...DiscovererOption) (*Discoverer, error) {
-	if client == nil {
+	if isNilInterface(client) {
 		return nil, ErrNilClient
 	}
 	d := &Discoverer{

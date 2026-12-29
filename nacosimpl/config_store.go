@@ -39,9 +39,9 @@ var _ registry.ConfigStore = (*ConfigStore)(nil)
 
 // NewConfigStore 创建基于 Nacos 的配置存储。
 //
-// 必须传入非 nil 的 configClient，否则返回 ErrNilClient。
+// 必须传入非 nil 的 configClient，否则返回 ErrNilClient（typed-nil 同拒，#429）。
 func NewConfigStore(client config_client.IConfigClient) (*ConfigStore, error) {
-	if client == nil {
+	if isNilInterface(client) {
 		return nil, ErrNilClient
 	}
 	// hooks 收编 registry/nacos.BridgeHooks 单源（registry#302）：Listen/Cancel

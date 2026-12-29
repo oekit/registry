@@ -203,3 +203,42 @@ func TestDeregisterWithBudget_NilRegistrar(t *testing.T) {
 		t.Errorf("error = %q, want %q", err.Error(), want)
 	}
 }
+
+// typedNilRegistrar 以 typed-nil 形态（(*typedNilRegistrar)(nil)）满足
+// registry.Registrar，方法被调用即 panic——证明 typed-nil 必须在桥入口被拦下，
+// 而不是递进运行期调用点（#430）。
+type typedNilRegistrar struct{}
+
+func (*typedNilRegistrar) Register(context.Context, registry.Instance) error {
+	panic("sdbridge: typed-nil registrar Register must not be called")
+}
+
+func (*typedNilRegistrar) Deregister(context.Context, registry.Instance) error {
+	panic("sdbridge: typed-nil registrar Deregister must not be called")
+}
+
+// TestRegisterWithBudget_TypedNilRegistrar 钉住 #430：(*typedNilRegistrar)(nil)
+// 与无类型 nil 同判——返回错误而不是把 typed-nil 递进 Register 裸 panic。
+func TestRegisterWithBudget_TypedNilRegistrar(t *testing.T) {
+	var reg *typedNilRegistrar
+	err := RegisterWithBudget(context.Background(), reg, testInstance, time.Second)
+	if err == nil {
+		t.Fatal("error = nil, want error for typed-nil registrar")
+	}
+	if want := "sdbridge: RegisterWithBudget requires non-nil registrar"; err.Error() != want {
+		t.Errorf("error = %q, want %q", err.Error(), want)
+	}
+}
+
+// TestDeregisterWithBudget_TypedNilRegistrar 与注册路径对称的 typed-nil 防护：
+// 优雅关停路径不得变成裸 panic。
+func TestDeregisterWithBudget_TypedNilRegistrar(t *testing.T) {
+	var reg *typedNilRegistrar
+	err := DeregisterWithBudget(context.Background(), reg, testInstance, 0)
+	if err == nil {
+		t.Fatal("error = nil, want error for typed-nil registrar")
+	}
+	if want := "sdbridge: DeregisterWithBudget requires non-nil registrar"; err.Error() != want {
+		t.Errorf("error = %q, want %q", err.Error(), want)
+	}
+}

@@ -37,7 +37,7 @@ func ResolveServiceName(name, explicitDefault string, local func() string) strin
 // hertz/nns 的 applyRegistrar（#217 收敛版）语义上收为桥单源，kitex/nns
 // Register/Deregister 各自内联的两份同款分支随之退役）。
 //
-// 降级语义（三方逐字保持）：registrar 未装配（nil）时——
+// 降级语义（三方逐字保持）：registrar 未装配（nil，含 typed-nil，#430）时——
 //   - mock 模式（有意跳过外部注册中心）：静默放行，返回 nil；
 //   - 非 mock 降级（启动时注册中心不可达）：显式报错 degradedMsg——静默
 //     放行会让服务"正常启动但永不可被发现"且无当次调用信号。
@@ -45,7 +45,7 @@ func ResolveServiceName(name, explicitDefault string, local func() string) strin
 // degradedMsg 由调用方传全文（含各自前缀 "nns-hertz registry: ..." /
 // "nns-kitex registry: ..."），错误文案逐字兼容。
 func ApplyRegistrar(reg registry.Registrar, mockMode bool, degradedMsg string, apply func(registry.Registrar) error) error {
-	if reg == nil {
+	if isNilInterface(reg) {
 		if mockMode {
 			return nil // mock 模式：静默跳过
 		}

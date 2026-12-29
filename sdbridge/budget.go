@@ -27,14 +27,15 @@ const DefaultRegisterBudget = 3 * time.Second
 // deadline/cancel 时以调用方为准（context.WithTimeout 语义，不放宽）。
 //
 // registrar 为 nil 返回错误（运行期帮助函数不 panic；构造期 nil 请用
-// [EnsureNotNil] fail-fast）。错误原样透传不加前缀——错误文案前缀由
+// [EnsureNotNil] fail-fast）。nil 判定含 typed-nil（#430）：(*Registrar)(nil)
+// 与无类型 nil 同判，不递进调用点裸 panic。错误原样透传不加前缀——错误文案前缀由
 // 调用方（各框架 adapter）按自身口径添加，与 [ResolverCore.Fetch] 的
 // errPrefix 口径一致。
 //
 // 消费方：hertz/registry、hertz/nns、kitex/registry、kitex/nns 四个
 // adapter 的 registry.go（各自内联的 context.WithTimeout 拷贝已收口至此）。
 func RegisterWithBudget(ctx context.Context, reg registry.Registrar, inst registry.Instance, budget time.Duration) error {
-	if reg == nil {
+	if isNilInterface(reg) {
 		return errors.New("sdbridge: RegisterWithBudget requires non-nil registrar")
 	}
 	ctx, cancel := withBudget(ctx, budget)
@@ -49,7 +50,7 @@ func RegisterWithBudget(ctx context.Context, reg registry.Registrar, inst regist
 // 消费方：同 [RegisterWithBudget]（hertz/registry、hertz/nns、
 // kitex/registry、kitex/nns 四个 adapter 的 registry.go）。
 func DeregisterWithBudget(ctx context.Context, reg registry.Registrar, inst registry.Instance, budget time.Duration) error {
-	if reg == nil {
+	if isNilInterface(reg) {
 		return errors.New("sdbridge: DeregisterWithBudget requires non-nil registrar")
 	}
 	ctx, cancel := withBudget(ctx, budget)

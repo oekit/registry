@@ -61,9 +61,9 @@ func WithRegistrarCluster(cluster string) RegistrarOption {
 
 // NewRegistrar 创建基于 Nacos 的服务注册器。
 //
-// 必须传入非 nil 的 namingClient，否则返回 ErrNilClient。
+// 必须传入非 nil 的 namingClient，否则返回 ErrNilClient（typed-nil 同拒，#429）。
 func NewRegistrar(client naming_client.INamingClient, opts ...RegistrarOption) (*Registrar, error) {
-	if client == nil {
+	if isNilInterface(client) {
 		return nil, ErrNilClient
 	}
 	r := &Registrar{

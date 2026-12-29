@@ -1,3 +1,15 @@
+## [nacosimpl/v0.3.7] — 2026-12-30
+
+- nacosimpl ErrNilClient 与 sdbridge 桥函数 nil 判定改反射拦 typed-nil（#429 #430）
+
+关联问题单：registry#429、registry#430。
+
+## [v0.12.3] — 2026-12-30
+
+- nacosimpl ErrNilClient 与 sdbridge 桥函数 nil 判定改反射拦 typed-nil（#429 #430）
+
+关联问题单：registry#429、registry#430。
+
 ## [nacosimpl/v0.3.6] — 2026-12-26
 
 - 修复 nacosimpl Subscribe 取消清理分支用裸 context.Background() 同步退订导致调用方被 SDK 拖住：清理步改受调用方 ctx 预算约束（#416、#422）

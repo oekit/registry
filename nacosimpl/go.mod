@@ -24,7 +24,7 @@ require (
 
 require (
 	github.com/oekit/concurrency v0.55.7
-	github.com/oekit/pkg v0.94.2
+	github.com/oekit/pkg v0.94.3
 )
 
 require (

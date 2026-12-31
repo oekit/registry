@@ -87,6 +87,13 @@ type pendingSub struct {
 	// canceled 表示并发 Unsubscribe 已认领该在途注册：Subscribe 若随后在
 	// 正常竞速路径成功，不得把它写入 subs，而应原地/由 Unsubscribe 清理。
 	canceled bool
+	// cancelTaken 表示 Subscribe 已在 s.mu 内读到 canceled 并接手取消清理
+	// （#439）：此后认领方无法回滚，只能标记放弃。
+	cancelTaken bool
+	// cancelAbortErr 非 nil 表示认领方 Unsubscribe 在 Subscribe 接手清理后才
+	// 因 ctx 到期退出（#439）：订阅已被拆除，Subscribe 必须以该错误返回而不是
+	// 谎报成功。
+	cancelAbortErr error
 	// cleaned 表示 param 的 SDK wrapper 已被成功退订（迟到清理或 Unsubscribe
 	// 成功），无需再次退订。
 	cleaned bool
@@ -211,6 +218,11 @@ func NewSubscriber(client naming_client.INamingClient, opts ...SubscriberOption)
 // 返回而不是在调用方 goroutine 上随挂起的 SDK Unsubscribe 无限阻塞；清理被
 // 打断时保留 pending 条目（cleaned=false），由并发/后续 Unsubscribe 复用同一
 // param 指针重试。
+//
+// 认领与取消清理的竞态（#439）：并发 Unsubscribe 因 ctx 到期退出时会回滚
+// 未落定条目的 canceled 认领（见 [Subscriber.Unsubscribe]），因此这里的成功
+// 路径要么正常登记活跃订阅并返回 nil，要么在清理已被接手后拆掉订阅并返回
+// 非 nil 错误——不会「返回 nil 却无活跃订阅」。
 func (s *Subscriber) Subscribe(ctx context.Context, serviceName string, cb func([]registry.Instance)) error {
 	ctx = contextx.OrBackground(ctx)
 	if err := ctx.Err(); err != nil {
@@ -296,6 +308,8 @@ func (s *Subscriber) Subscribe(ctx context.Context, serviceName string, cb func(
 			log.Info("subscribed", "service", serviceName, "group", s.group)
 			return nil
 		}
+		// 认领已被本 goroutine 接手（#439）：认领方不能再回滚。
+		p.cancelTaken = true
 		s.mu.Unlock()
 
 		// 清理退订使用调用方 ctx（#416）：此前用 context.Background() 在
@@ -315,8 +329,14 @@ func (s *Subscriber) Subscribe(ctx context.Context, serviceName string, cb func(
 			p.cleaned = true
 			s.removePendingLocked(serviceName, p)
 		}
+		abortErr := p.cancelAbortErr
 		close(p.done)
 		s.mu.Unlock()
+		if abortErr != nil {
+			// 认领方在清理接手后才因 ctx 到期退出（#439）：订阅已被拆除，
+			// 必须报错而非谎报成功。
+			return wrapErr("subscribe", serviceName, abortErr)
+		}
 		return nil
 
 	case <-ctx.Done():
@@ -400,6 +420,23 @@ func (s *Subscriber) Unsubscribe(ctx context.Context, serviceName string) error 
 		case <-p.done:
 		case <-ctx.Done():
 			s.mu.Lock()
+			// 回滚 cancelled 认领（#439）：本次退出未发起任何 SDK 退订，契约
+			// 上视为未发生——否则并发的 Subscribe 成功后读到 canceled=true
+			// 会拆掉刚建立的订阅却仍返回 nil（订阅静默丢失且谎报成功）。
+			// 尚未落定的条目复位 canceled；已被 Subscribe 接手清理的条目
+			// 无法回滚，标记放弃让 Subscribe 以错误返回。
+			for _, q := range pend {
+				select {
+				case <-q.done:
+					// 已落定：Subscribe 已读出认领，不回滚。
+				default:
+					if q.cancelTaken {
+						q.cancelAbortErr = ctx.Err()
+					} else {
+						q.canceled = false
+					}
+				}
+			}
 			if len(params) > 0 {
 				s.subs[serviceName] = append(s.subs[serviceName], params...)
 			}

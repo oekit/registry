@@ -2338,3 +2338,184 @@ func TestSubscriber_Subscribe_CanceledCleanupHonorsCallerCtx(t *testing.T) {
 		t.Fatalf("收尾后残留 pending=%d subs=%d, want 0/0", pendingLeft, subsLeft)
 	}
 }
+
+// waitPendingCanceled 轮询等待服务名下出现被并发 Unsubscribe 认领
+// （p.canceled=true）的在途注册——测试用确定性同步点（状态观测 + 期限保护，
+// 不靠固定 sleep 碰运气）。
+func waitPendingCanceled(t *testing.T, s *Subscriber, serviceName string) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		s.mu.Lock()
+		claimed := false
+		for _, p := range s.pending[serviceName] {
+			if p.canceled {
+				claimed = true
+			}
+		}
+		s.mu.Unlock()
+		if claimed {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("setup: 并发 Unsubscribe 未认领在途注册")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// TestSubscriber_Unsubscribe_TimeoutRollsBackCanceledClaim 是 registry#439 的
+// 回归钉：Unsubscribe 认领在途 pending（p.canceled=true）后等待 p.done 期间
+// ctx 到期退出——契约是「未发起任何 SDK 退订、当作什么都没发生」，必须回滚
+// 尚未落定条目的 canceled 认领。修复前不回滚：并发的 Subscribe 在 SDK 成功
+// 后读到 canceled=true，把刚建立的订阅退订掉却仍返回 nil（订阅静默丢失且谎报
+// 成功）。修复后 Subscribe 正常登记活跃订阅并返回 nil。
+func TestSubscriber_Unsubscribe_TimeoutRollsBackCanceledClaim(t *testing.T) {
+	subEntered := make(chan struct{})
+	subRelease := make(chan struct{})
+	var unsubCalls atomic.Int32
+	stub := &stubNamingClient{
+		subscribeFunc: func(*vo.SubscribeParam) error {
+			close(subEntered)
+			<-subRelease
+			return nil
+		},
+		unsubscribeFunc: func(*vo.SubscribeParam) error {
+			unsubCalls.Add(1)
+			return nil
+		},
+	}
+	s, err := NewSubscriber(stub)
+	if err != nil {
+		t.Fatalf("NewSubscriber: %v", err)
+	}
+
+	subDone := make(chan error, 1)
+	go func() {
+		subDone <- s.Subscribe(context.Background(), "svc-rollback", func([]registry.Instance) {})
+	}()
+	<-subEntered // SDK Subscribe 在途
+
+	uctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	unsubDone := make(chan error, 1)
+	go func() { unsubDone <- s.Unsubscribe(uctx, "svc-rollback") }()
+	waitPendingCanceled(t, s, "svc-rollback")
+
+	// 认领已发生、Unsubscribe 在等 p.done：此时让 ctx 到期退出。
+	cancel()
+	select {
+	case err := <-unsubDone:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Unsubscribe err = %v, want context.Canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Unsubscribe 未在 ctx 到期后返回")
+	}
+
+	// 放行 SDK Subscribe：取消认领已回滚，Subscribe 应登记活跃订阅并返回 nil。
+	close(subRelease)
+	var serr error
+	select {
+	case serr = <-subDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Subscribe 未返回")
+	}
+
+	s.mu.Lock()
+	subsLeft := len(s.subs["svc-rollback"])
+	pendingLeft := len(s.pending["svc-rollback"])
+	s.mu.Unlock()
+	if serr == nil && subsLeft == 0 {
+		t.Fatalf("BUG: Subscribe 返回 nil 但无活跃订阅（subs=%d pending=%d unsubCalls=%d）",
+			subsLeft, pendingLeft, unsubCalls.Load())
+	}
+	if subsLeft != 1 || pendingLeft != 0 {
+		t.Fatalf("回滚后应保留 1 条活跃订阅且清空 pending：subs=%d pending=%d", subsLeft, pendingLeft)
+	}
+	if serr != nil {
+		t.Fatalf("回滚后 Subscribe 应成功，实际 err=%v", serr)
+	}
+	if got := unsubCalls.Load(); got != 0 {
+		t.Fatalf("Unsubscribe 超时退出未发起 SDK 退订，实际调用 %d 次", got)
+	}
+}
+
+// TestSubscriber_Unsubscribe_TimeoutAfterCleanupCommitFailsSubscribe 钉住同一
+// 竞态的另一交错（registry#439）：Subscribe 已在锁内确认 canceled 接手清理
+// （SDK 退订挂起）后，认领方 Unsubscribe 的 ctx 才到期。此时认领无法回滚，
+// 订阅最终被拆掉——Subscribe 必须返回非 nil 错误，不得谎报成功。满足不变式：
+// 「活跃订阅 > 0」与「Subscribe 返回 nil」不可同时被违背。
+func TestSubscriber_Unsubscribe_TimeoutAfterCleanupCommitFailsSubscribe(t *testing.T) {
+	subEntered := make(chan struct{})
+	subRelease := make(chan struct{})
+	unsubEntered := make(chan struct{})
+	unsubRelease := make(chan struct{})
+	var unsubOnce sync.Once
+	stub := &stubNamingClient{
+		subscribeFunc: func(*vo.SubscribeParam) error {
+			close(subEntered)
+			<-subRelease
+			return nil
+		},
+		unsubscribeFunc: func(*vo.SubscribeParam) error {
+			unsubOnce.Do(func() { close(unsubEntered) })
+			<-unsubRelease
+			return nil
+		},
+	}
+	s, err := NewSubscriber(stub)
+	if err != nil {
+		t.Fatalf("NewSubscriber: %v", err)
+	}
+
+	subDone := make(chan error, 1)
+	go func() {
+		subDone <- s.Subscribe(context.Background(), "svc-commit", func([]registry.Instance) {})
+	}()
+	<-subEntered
+
+	uctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	unsubDone := make(chan error, 1)
+	go func() { unsubDone <- s.Unsubscribe(uctx, "svc-commit") }()
+	waitPendingCanceled(t, s, "svc-commit")
+
+	// 放行 SDK Subscribe：Subscribe 读到 canceled=true 接手清理，SDK 退订挂起。
+	close(subRelease)
+	select {
+	case <-unsubEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Subscribe 未进入 canceled 清理分支")
+	}
+
+	// 清理已接手后退订仍挂起：此时 Unsubscribe 的 ctx 到期。
+	cancel()
+	select {
+	case err := <-unsubDone:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Unsubscribe err = %v, want context.Canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Unsubscribe 未在 ctx 到期后返回")
+	}
+
+	close(unsubRelease)
+	var serr error
+	select {
+	case serr = <-subDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Subscribe 未返回")
+	}
+
+	s.mu.Lock()
+	subsLeft := len(s.subs["svc-commit"])
+	pendingLeft := len(s.pending["svc-commit"])
+	s.mu.Unlock()
+	if subsLeft != 0 || pendingLeft != 0 {
+		t.Fatalf("清理已接手后应完成拆除：subs=%d pending=%d", subsLeft, pendingLeft)
+	}
+	if serr == nil {
+		t.Fatalf("BUG: 订阅已被拆除但 Subscribe 返回 nil（subs=%d pending=%d）", subsLeft, pendingLeft)
+	}
+}

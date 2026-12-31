@@ -1,3 +1,15 @@
+## [nacosimpl/v0.3.8] — 2026-12-31
+
+- nacosimpl 并发 Unsubscribe 超时回滚 canceled 认领并处理清理已接手交错（#439）
+
+关联问题单：registry#439。
+
+## [v0.12.4] — 2026-12-31
+
+- nacosimpl 并发 Unsubscribe 超时回滚 canceled 认领并处理清理已接手交错（#439）
+
+关联问题单：registry#439。
+
 ## [nacosimpl/v0.3.7] — 2026-12-30
 
 - nacosimpl ErrNilClient 与 sdbridge 桥函数 nil 判定改反射拦 typed-nil（#429 #430）

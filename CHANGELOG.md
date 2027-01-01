@@ -1,3 +1,7 @@
+## [nacosimpl/v0.3.10] — 2027-01-01
+
+- 依赖地板对齐：registry/nacos v0.4.2 → v0.4.3（同仓嵌套地板随 nacos v0.4.3 后跟版，无 API 变更）
+
 ## [nacosimpl/v0.3.9] — 2027-01-01
 
 - 依赖地板对齐：registry v0.12.3 → v0.12.4（同 train 跟版，无 API 变更）

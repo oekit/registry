@@ -19,7 +19,7 @@ require (
 	github.com/oekit/core v0.25.6 // indirect
 	github.com/oekit/logx v0.20.2
 	github.com/oekit/registry v0.12.4
-	github.com/oekit/registry/nacos v0.4.2
+	github.com/oekit/registry/nacos v0.4.3
 )
 
 require (

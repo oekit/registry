@@ -1,3 +1,11 @@
+## [nacosimpl/v0.3.9] — 2027-01-01
+
+- 依赖地板对齐：registry v0.12.3 → v0.12.4（同 train 跟版，无 API 变更）
+
+## [nacos/v0.4.3] — 2027-01-01
+
+- 依赖地板对齐：registry v0.12.3 → v0.12.4（同 train 跟版，无 API 变更）
+
 ## [nacosimpl/v0.3.8] — 2026-12-31
 
 - nacosimpl 并发 Unsubscribe 超时回滚 canceled 认领并处理清理已接手交错（#439）

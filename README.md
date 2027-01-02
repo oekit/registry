@@ -18,7 +18,7 @@ SPI、跨框架的服务发现桥接，以及（**独立发版的嵌套模块**�
 go get github.com/oekit/registry@v0.12.4
 
 # 要用 Nacos 实现 / Nacos 客户端门面（同一嵌套模块 nacos，nacosimpl 为其子包）
-go get github.com/oekit/registry/nacos@v0.4.3
+go get github.com/oekit/registry/nacos@v0.5.0
 # 旧路径 github.com/oekit/registry/nacosimpl（原独立嵌套模块）冻结在 v0.3.10；
 # 新路径 github.com/oekit/registry/nacos/nacosimpl 随 nacos 下一发布版提供
 ```

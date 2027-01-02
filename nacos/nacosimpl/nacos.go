@@ -12,7 +12,7 @@ import (
 	"github.com/oekit/registry"
 )
 
-var log = logx.Delegating("registry/nacosimpl")
+var log = logx.Delegating("registry/nacos/nacosimpl")
 
 // toInstance 将 Nacos SDK 的 model.Instance 转换为 provider 无关的 registry.Instance。
 // metadata 做深拷贝：SDK 会在推送更新时原地修改内部实例对象，共享 map

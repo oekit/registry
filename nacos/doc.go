@@ -37,9 +37,9 @@
 //
 // # 服务注册
 //
-// 使用 registry/nacosimpl 包的 Registrar（推荐）或 nns 包的 Bootstrap——registry/nacos 是配置源/客户端工厂，不含 SPI 实现：
+// 使用同模块 nacosimpl 子包（github.com/oekit/registry/nacos/nacosimpl）的 Registrar（推荐）或 nns 包的 Bootstrap——registry/nacos 根包是配置源/客户端工厂，不含 SPI 实现：
 //
-//	import nacosimpl "github.com/oekit/registry/nacosimpl"
+//	import nacosimpl "github.com/oekit/registry/nacos/nacosimpl"
 //
 //	reg, err := nacosimpl.NewRegistrar(namingClient, nacosimpl.WithRegistrarGroup(cfg.Group))
 //	if err != nil {

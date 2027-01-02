@@ -31,18 +31,22 @@
 | 根模块 | `configbridge` | Experimental | v0.6.0 | 配置监听多播桥注入面（外部消费方为零，接口仍在收敛） |
 | 根模块 | `registrymocks` | Experimental | v0.1.0 | 四接口统一 mock 测试套件（只被 _test.go 引用） |
 | nacos | `.` | Stable | v0.4.1 | Nacos 配置源 / 客户端门面（Bootstrap、LoadAndMerge/ListenCtx、ConfigSource） |
-| nacosimpl | `.` | Stable | v0.3.0 | Nacos SDK 的 Registrar/Discoverer/Subscriber/ConfigStore 实现 |
+| nacos | `nacosimpl` | Stable | v0.5.0 | Nacos SDK 的 Registrar/Discoverer/Subscriber/ConfigStore 实现（2027-01 自独立模块并回 nacos 子包；旧模块 `github.com/oekit/registry/nacosimpl` 冻结在 v0.3.10） |
 
 `since` 的口径 = **当前级别承诺的起点**：最后一次 breaking 的**下一发布版**——
-最后一次 breaking 当版仍含破坏性变更，承诺自其后的第一个发布版起（三份
-`api-lifecycle.yaml` 台账同口径，本表逐条对齐台账；#354 起两者同 PR 改）。
+最后一次 breaking 当版仍含破坏性变更，承诺自其后的第一个发布版起（两份
+`api-lifecycle.yaml` 台账——根模块 + nacos 模块——同口径，本表逐条对齐台账；
+#354 起两者同 PR 改）。
 `nacos/v0.4.1` 已于 2026-12-08 发布且是首个携带本清单的发布版，nacos 的 `since`
-已由原预填的 `v0.5.0` 回改为 `v0.4.1`。
+已由原预填的 `v0.5.0` 回改为 `v0.4.1`。`nacosimpl` 子包 2027-01（registry#456）
+自独立嵌套模块并回 nacos 模块（import 前缀改为
+`github.com/oekit/registry/nacos/nacosimpl`，旧模块线冻结在 v0.3.10），其 `since`
+预填 v0.5.0（并回后首个携带该子包的 nacos 发布版），发版时按实际携带版本核对。
 
 Stable 承诺覆盖：导出符号的存在性、签名、文档化的可观测语义。不覆盖：未导出
 符号、内部实现、日志/错误文案的逐字措辞（除非 godoc 明确将其声明为契约）。
 
-本波无 Deprecated 包，也无已标 `// Deprecated:` 的导出符号；三份清单的
+本波无 Deprecated 包，也无已标 `// Deprecated:` 的导出符号；两份清单的
 `symbols` 段均为空。
 
 ## 分级依据（可复算）
@@ -77,10 +81,14 @@ Stable 承诺覆盖：导出符号的存在性、签名、文档化的可观测�
   nns-endpoint 0+1）。已公告 breaking：v0.3.0/train 删 Listen[T]、v0.4.0
   LoadAndMerge 增 ctx 首参；v0.4.0 后导出面零变化 ⇒ Stable，承诺自 v0.4.1
   （最后 breaking v0.4.0 的下一发布版，2026-12-08 发布且首个携带本清单）起。
-- **nacosimpl `.`**：2 个仓——生产 3 个 import 文件（kitex-examples 2、nns 1），
-  测试 0；nns 的默认实现接线是真实生产下游。最后一次 breaking 是
-  nacosimpl/v0.2.0 删纯转发导出 GetPodIP（0 调用方），此后均为修复或 additive
-  ⇒ Stable，承诺自 v0.3.0（最后 breaking v0.2.0 的下一发布版）起。
+- **nacos `nacosimpl`**：2 个仓——生产 3 个 import 文件（kitex-examples 2、nns 1），
+  测试 0；nns 的默认实现接线是真实生产下游。原为独立嵌套模块
+  `github.com/oekit/registry/nacosimpl`（nacosimpl/v0.1.0 首发、v0.3.10 冻结）：
+  旧版本线最后一次 breaking 是 nacosimpl/v0.2.0 删纯转发导出 GetPodIP（0 调用方），
+  此后均为修复或 additive ⇒ Stable。2027-01（registry#456）代码原样并回 nacos 模块
+  为 `nacosimpl` 子包（import 路径 `github.com/oekit/registry/nacos/nacosimpl`，
+  旧模块路径停发），新路径随 nacos 下一发布版首次落地，承诺自该版起
+  （since 预填 v0.5.0）。
 
 `since` 记**当前级别承诺**的起点，不追溯未承诺期：优先取包文件最早出现的已发布
 tag（`git log --diff-filter=A` + `git tag --contains`）；若此后有已公告的
@@ -93,8 +101,9 @@ sha=$(git log --diff-filter=A --format=%H -- <包目录> | tail -1)
 git tag --contains "$sha" --sort=v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1
 ```
 
-⚠️ 嵌套模块走**各自的 tag 线**（`nacos/vX.Y.Z`、`nacosimpl/vX.Y.Z`）——复算时
-按对应前缀过滤，拿顶层 `vX.Y.Z` 判会得到错误的首现版本：
+⚠️ 嵌套模块走**各自的 tag 线**（`nacos/vX.Y.Z`）——复算时
+按对应前缀过滤，拿顶层 `vX.Y.Z` 判会得到错误的首现版本（`nacosimpl/vX.Y.Z` 线
+随并回冻结在 v0.3.10，不再用于复算）：
 
 ```sh
 sha=$(git log --diff-filter=A --format=%H -- nacos | tail -1)
@@ -103,11 +112,14 @@ git tag --contains "$sha" --sort=v:refname | grep -E '^nacos/v[0-9]+\.[0-9]+\.[0
 
 ## 嵌套模块各自成册
 
-`nacos/` 与 `nacosimpl/` 自带 `go.mod`（module `github.com/oekit/registry/nacos`、
-`.../nacosimpl`）与独立 tag 线（`nacos/vX.Y.Z`、`nacosimpl/vX.Y.Z`），是
-**独立模块**：根模块清单不登记它们的包，它们各自有
-`api-lifecycle.yaml`，CI 对三个模块各跑一次门禁（判据按各自 `go.mod` 读
-module 路径，replacement 只允许指向本模块内的符号）。
+`nacos/` 自带 `go.mod`（module `github.com/oekit/registry/nacos`）与独立 tag 线
+（`nacos/vX.Y.Z`），是**独立模块**：根模块清单不登记它的包，它有自己的
+`api-lifecycle.yaml`，CI 对两个模块（根 + nacos）各跑一次门禁（判据按各自
+`go.mod` 读 module 路径，replacement 只允许指向本模块内的符号）。
+`nacosimpl/` 已于 2027-01（registry#456）并回 nacos 作为其子包（目录
+`nacos/nacosimpl/`，import 路径 `github.com/oekit/registry/nacos/nacosimpl`，
+无独立 go.mod/tag 线），由 nacos 清单的 `pkg: nacosimpl` 登记；旧独立模块
+`github.com/oekit/registry/nacosimpl` 冻结在 v0.3.10。
 
 ## 维护纪律
 

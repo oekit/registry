@@ -11,6 +11,13 @@
 #   2. 清单必须覆盖本模块全部生产包（新增包不登记 = 门禁红）；
 #   3. Deprecated 条目必须给 replacement 且符号真实存在。
 #
+# 本模块 2027-01（registry#456）起含两个生产包：
+#   - `.`：Nacos 配置源 / 客户端门面（根包）
+#   - `nacosimpl`：基于 nacos-sdk 的注册发现 SPI 实现子包——原为独立嵌套模块
+#     github.com/oekit/registry/nacosimpl（nacosimpl/vX.Y.Z tag 线，v0.1.0 首发、
+#     冻结在 v0.3.10），并回本模块后 import 路径改为
+#     github.com/oekit/registry/nacos/nacosimpl，旧模块线停发。
+#
 # 判据脚本住治理仓 matrix-tools（本仓只留声明面：清单 + 包注释 + docs/api-compat.md），
 # 消费方依赖图不受影响。
 #
@@ -22,15 +29,19 @@
 #   - reason：定级理由，必填。
 #
 # 「实测消费方」口径：oekit 工作区内除 registry 自身外的全部 git 仓，逐仓扫
-# HEAD 源码里 github.com/oekit/registry/nacos 的 import（生产与 _test.go 分列）；
-# 计数单位 = 消费方仓数 + import 文件数。
+# HEAD 源码里 github.com/oekit/registry/nacos（含并回后的 /nacos/nacosimpl）的
+# import（生产与 _test.go 分列）；计数单位 = 消费方仓数 + import 文件数。
 #
 # since 依据（可复算）：本模块自 nacos/v0.1.0 拆分首发（commit 6009783，2026-10-21）；
 # 此后有两次已公告的导出面 breaking——v0.3.0/train 删 Deprecated 入口 Listen[T]
 # （迁移到 ListenCtx）、v0.4.0 LoadAndMerge 增 ctx 首参（迁移写法见 CHANGELOG）。
 # 当前导出面以 v0.4.0 为收口点（v0.4.0..HEAD 导出声明零变化）；按「承诺自最后 breaking
 # 的下一发布版起算」口径，nacos/v0.4.1 已于 2026-12-08 发布且是首个携带本清单的
-# 发布版，故 since 记 v0.4.1。
+# 发布版，故 `.` 的 since 记 v0.4.1。
+#
+# `nacosimpl` 子包自本模块的**下一个发布版**首次落地（预填 v0.5.0——并回改变了
+# 其 import 路径，属 0.x breaking；按纪律发版时若实际携带版本不同由 release 回改，
+# 历史留痕见 docs/api-compat.md「维护纪律」）。
 
 version: 1
 
@@ -39,6 +50,10 @@ packages:
     level: Stable
     since: v0.4.1
     reason: Nacos 配置源 / 客户端门面根包（Bootstrap、NewNamingClient/NewConfigClient、LoadAndMerge/ListenCtx、ConfigSource、BridgeHooks），模块自 nacos/v0.1.0 拆分首发。实测消费方 6 个仓：生产 4 仓 5 个 import 文件 + 测试 4 仓 9 个测试 import 文件（bootstrap 1+6、kitex-examples 2、nns 1+1、kitex 1、hertz 0+1、nns-endpoint 0+1）——bootstrap/nacos 与 nns 的默认 Nacos 接线直接以本包为契约。近几个 minor 的 breaking 均已公告收口：v0.3.0/train 删 Deprecated 入口 Listen[T]（0 生产调用方，迁移 ListenCtx）、v0.4.0 LoadAndMerge 增 ctx 首参（配置首读退避重试，CHANGELOG 给出调用方迁移写法）；v0.4.0 之后导出面零变化。判据面已定型，承诺自 v0.4.1（最后 breaking v0.4.0 的下一发布版，2026-12-08 发布且首个携带本清单）起。
+  - pkg: nacosimpl
+    level: Stable
+    since: v0.5.0
+    reason: 基于 nacos-sdk 的注册发现 SPI 实现子包（NewRegistrar/NewDiscoverer/NewSubscriber/NewConfigStore + Option 族 + ErrInvalidPort），把 naming_client/config_client 适配为 registry 接口。原为独立嵌套模块 github.com/oekit/registry/nacosimpl（nacosimpl/v0.1.0 首发、v0.3.10 冻结），2027-01（registry#456）并回本模块为 nacosimpl 子包——代码原样迁移，import 前缀改为 github.com/oekit/registry/nacos/nacosimpl。实测消费方 2 个仓：生产 3 个 import 文件（kitex-examples 2、nns 1），测试 0——nns/nacos 的默认实现接线是真实生产下游（非示例仓单一消费）。旧版本线最后一次 breaking 是 nacosimpl/v0.2.0 删 GetPodIP 纯转发导出（0 调用方、已公告）；v0.2.0→v0.3.10 全部为修复或 additive（LastErrFor/LastPushFor/ErrInvalidPort/ctx 纪律对齐等），导出面无再破坏。新路径自本模块首个携带该子包的发布版首次落地，承诺自该版起（since 预填 v0.5.0，发版时按实际携带版本回改）。
 
 # 本波无 Deprecated 包，也无已标 // Deprecated: 的导出符号——symbols 段留空。
 symbols:

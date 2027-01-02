@@ -2,7 +2,12 @@ module github.com/oekit/registry/nacos
 
 go 1.26.0
 
-// 嵌套模块：Nacos 配置源 / 客户端封装。
+// 嵌套模块：Nacos 配置源 / 客户端封装 + nacosimpl 子包（基于 nacos-sdk 的
+// 注册发现实现：Discoverer / ConfigStore / Registrar / Subscriber）。
+//
+// 模块内包：根包 = Nacos 配置源 / 客户端门面；nacos/nacosimpl 子包 = SPI 实现
+// （2027-01 自独立嵌套模块 github.com/oekit/registry/nacosimpl 并回，#456；
+// 旧模块冻结在 v0.3.10，import 路径改为 github.com/oekit/registry/nacos/nacosimpl）。
 //
 // 为什么要独立成模块（实测）：nacos-sdk-go/v2 单独引入即拖进 63 个第三方模块。
 // 留在 registry 根模块里时，**只想要注册发现接口**的消费方（不想用 Nacos 的

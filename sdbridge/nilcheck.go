@@ -10,7 +10,7 @@ import "reflect"
 // 无类型 nil，(*nacosimpl.Registrar)(nil) 这类条件装配产物会被当成「已装配」
 // 递进调用点，把文档承诺的返回错误 / 降级分支变成运行期裸 panic。
 // 注意：[EnsureNotNil] 的文档口径（仅检接口层面 nil，typed-nil 不在检查范围）
-// 不受影响，那是有意的构造期 fail-fast 口径。同族口径：authx validator
+// 不受影响，那是有意的构造期 fail-fast 口径。同族口径：kitx validator
 // isNilValidator、pkg/webhook isNilInterface、concurrency#574。
 func isNilInterface(v any) bool {
 	if v == nil {

@@ -17,33 +17,39 @@ SPI、跨框架的服务发现桥接，以及（**独立发版的嵌套模块**�
 # 只想要 SPI 接口（根模块**零第三方依赖**）
 go get github.com/oekit/registry@v0.12.4
 
-# 要用 Nacos 实现 / Nacos 客户端门面（各自独立发版，按需取）
-go get github.com/oekit/registry/nacosimpl@v0.3.10
+# 要用 Nacos 实现 / Nacos 客户端门面（同一嵌套模块 nacos，nacosimpl 为其子包）
 go get github.com/oekit/registry/nacos@v0.4.3
+# 旧路径 github.com/oekit/registry/nacosimpl（原独立嵌套模块）冻结在 v0.3.10；
+# 新路径 github.com/oekit/registry/nacos/nacosimpl 随 nacos 下一发布版提供
 ```
 
 > **为什么 Nacos 实现是嵌套模块**：实测 `nacos-sdk-go/v2` 单独引入即拖进 **63 个第三方模块**
 > （阿里云 SDK 全家桶 + grpc + prometheus + otel…）。不隔离的话，**只想要注册发现接口**
 > 的消费方也会被连带拖进去——与「按需取用」的承诺冲突。
 > 嵌套模块的职责是**依赖隔离**（方向是父←子：只 import `registry` 的消费者不会拉进
-> Nacos 的重依赖），不是目录组织。**import 路径一个都没变**，
-> 变的只是「它由哪个 module 提供」——消费方补一条 `go get` 即可。
+> Nacos 的重依赖），不是目录组织。
+>
+> **2027-01 起 nacosimpl 并回 nacos 模块**（registry#456）：目录 `nacos/nacosimpl/`，
+> import 路径由 `github.com/oekit/registry/nacosimpl` 改为
+> `github.com/oekit/registry/nacos/nacosimpl`（代码原样迁移，nacos 模块零新增第三方
+> 依赖）；旧独立模块 `github.com/oekit/registry/nacosimpl` 冻结在 v0.3.10，不再发版。
+> 消费方去掉旧的 nacosimpl require、升 `github.com/oekit/registry/nacos` 后改 import 前缀即可。
 
 ## 组成
 
 | 包 | 做什么 | 所属 module |
 |---|---|---|
 | `registry`（模块根） | SPI：`Registrar`/`Discoverer`/`Subscriber`/`ConfigStore` + 实例模型 + 注册地址解析（netutil）。hertz/kitex 适配器面向它编程。v0.4.0 起自 `registry/registry` 子目录提升至模块根。**零第三方依赖** | `github.com/oekit/registry` |
-| `nacosimpl` | Nacos SPI 实现（nacos-sdk-go v2；原 `registry/registry/nacos`） | `github.com/oekit/registry/nacosimpl`（嵌套模块） |
+| `nacosimpl` | Nacos SPI 实现（nacos-sdk-go v2；原 `registry/registry/nacos`；2027-01 并回 nacos 模块为子包） | `github.com/oekit/registry/nacos/nacosimpl`（`nacos` 嵌套模块子包；旧模块 `github.com/oekit/registry/nacosimpl` 冻结在 v0.3.10） |
 | `sdbridge` | 服务发现适配器共享核心（拉取+校验+错误包装；#216 起另收口注册预算 RegisterWithBudget/DeregisterWithBudget、端点转换 InstanceEndpoint、权重兜底 WeightOrDefault、构造期 nil fail-fast EnsureNotNil），oekit/hertz 与 oekit/kitex 复用 | `github.com/oekit/registry` |
 | `instancewatcher` | 实例轮询 watcher（自 hertz/nns/health.go 整段迁入，#319；排序 diff + 事件异步派发 + 深拷贝纪律 + inflight 防挂死），hertz/nns 保留 re-export 薄壳；依赖 logx + concurrency/async（矩阵内零重依赖，根仓仍零第三方） | `github.com/oekit/registry` |
 | `registrymocks` | 四接口的统一测试 mock | `github.com/oekit/registry` |
-| `nacos` | Nacos 客户端门面（nns 默认构造用） | `github.com/oekit/registry/nacos`（嵌套模块） |
+| `nacos` | Nacos 客户端门面（nns 默认构造用；含 `nacosimpl` SPI 实现子包） | `github.com/oekit/registry/nacos`（嵌套模块） |
 
 ## 快速使用
 
 ```go
-import nacosimpl "github.com/oekit/registry/nacosimpl"
+import nacosimpl "github.com/oekit/registry/nacos/nacosimpl"
 
 reg, _ := nacosimpl.NewRegistrar(namingCli)    // 服务注册
 disc, _ := nacosimpl.NewDiscoverer(namingCli)  // 服务发现

@@ -1,14 +1,13 @@
 # AGENTS.md — oekit/registry
 
-> 注册发现核心（provider 无关 SPI：Registrar/Discoverer/Subscriber/ConfigStore + 实例模型 + netutil）+ sdbridge + registrymocks——**根仓零第三方依赖**；Nacos 实现与 Nacos 配置源已拆成嵌套模块（v0.5.0 起：registry/nacosimpl、registry/nacos——nacos-sdk-go 重依赖隔离在此，实测单独引入即拖 63 个第三方模块，不隔离时只要 SPI 接口的消费方也会被连带拖入）
+> 注册发现核心（provider 无关 SPI：Registrar/Discoverer/Subscriber/ConfigStore + 实例模型 + netutil）+ sdbridge + registrymocks——**根仓零第三方依赖**；Nacos 实现与 Nacos 配置源在嵌套模块 registry/nacos（v0.5.0 起隔离；2027-01 起 nacosimpl 并回为 `nacos/nacosimpl` 子包，原独立嵌套模块 registry/nacosimpl 冻结在 v0.3.10——nacos-sdk-go 重依赖隔离在此，实测单独引入即拖 63 个第三方模块，不隔离时只要 SPI 接口的消费方也会被连带拖入）
 > 当前版本：`v0.12.4` · module：`github.com/oekit/registry` · org：[oekit = Open Easy Kit](https://oekit.github.io)
 
 ## 本仓包含
 - **根模块** `./`（SPI + `registrymocks/` + `sdbridge/` + `instancewatcher/`）：**零第三方依赖**（instancewatcher 为 hertz/nns/health.go 迁入的实例轮询 watcher，#319；依赖矩阵内 logx + concurrency/async，均零重依赖）
-- **嵌套模块** `nacos/` → `github.com/oekit/registry/nacos`：Nacos 客户端门面
-- **嵌套模块** `nacosimpl/` → `github.com/oekit/registry/nacosimpl`：Nacos SPI 实现（nacos-sdk 隔离在此）
+- **嵌套模块** `nacos/` → `github.com/oekit/registry/nacos`：Nacos 客户端门面（根包）+ `nacos/nacosimpl/`（Nacos SPI 实现，nacos-sdk 隔离在此；import 路径 `github.com/oekit/registry/nacos/nacosimpl`——原独立嵌套模块 `registry/nacosimpl` 已于 2027-01 并回、冻结在 v0.3.10）
 
-嵌套模块各自独立发版、独立 go.mod。**父仓不得重新引入 nacos-sdk**——
+嵌套模块独立发版、独立 go.mod（本仓现为根 + nacos 共 2 个模块，api-lifecycle 门禁各跑一次）。**父仓不得重新引入 nacos-sdk**——
 那会让「只要 SPI 接口」的消费方被拖进 63 个第三方模块（实测：nacos-sdk-go/v2
 单独引入即拖 63 个；隔离方向是父←子，父仓保持零第三方）。
 新增注册中心实现时照此办理：**实现放嵌套模块，接口留父仓**。

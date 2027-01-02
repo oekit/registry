@@ -43,19 +43,21 @@
 #     消费方为零且无承诺的包一律 Experimental——「已上架待取货」的件先标明不
 #     承诺兼容，有下游接手时再转 Stable。
 #
-# ★ 嵌套模块 nacos / nacosimpl **不在本清单里**：它们各有自己的 go.mod、自己的
-#   module 路径（github.com/oekit/registry/nacos、.../nacosimpl）、自己的 tag 线
-#   （nacos/vX.Y.Z、nacosimpl/vX.Y.Z）⇒ 它们是**独立模块**，各自独立成册
-#   （各自目录下有一份 api-lifecycle.yaml）。Go 的嵌套模块规则决定了父模块的
-#   import 图里根本到不了它们——登记进父模块等于给不属于本模块的 import 路径
-#   写兼容承诺。
+# ★ 嵌套模块 nacos **不在本清单里**：它有自己的 go.mod、自己的 module 路径
+#   （github.com/oekit/registry/nacos）、自己的 tag 线（nacos/vX.Y.Z）⇒ 它是
+#   **独立模块**，独立成册（nacos/api-lifecycle.yaml）。Go 的嵌套模块规则决定了
+#   父模块的 import 图里根本到不了它——登记进父模块等于给不属于本模块的 import
+#   路径写兼容承诺。原独立嵌套模块 nacosimpl 已并回 nacos 作为其子包（2027-01，
+#   #456）：旧模块 github.com/oekit/registry/nacosimpl 冻结在 v0.3.10，新路径
+#   github.com/oekit/registry/nacos/nacosimpl 由 nacos/api-lifecycle.yaml 登记
+#   （pkg: nacosimpl）。
 #
 # 「实测消费方」的口径（可复算）：
 #   候选集 = oekit 工作区（矩阵各仓的公共父目录）里除 registry 自身外的全部
 #   git 仓；逐仓扫 HEAD 源码里 github.com/oekit/registry 及其子包的 import
 #   （生产 import 与 _test.go 分列；oekit/matrix.go 的元数据字符串不算 import）
 #   ⇒ 包级消费面；计数单位是「消费方仓数」+「import 文件数」。同仓嵌套模块
-#   （nacos/nacosimpl）对 configbridge 的消费属于模块边界内自用，不计外部下游。
+#   nacos 的 nacosimpl 子包对 configbridge 的消费属于模块边界内自用，不计外部下游。
 
 version: 1
 

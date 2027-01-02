@@ -73,12 +73,13 @@ jobs:
         with:
           python-version: '3.12'
       - name: 门禁判据（清单 ↔ 包注释 ↔ 生产包集合）
-        # 根模块 + 2 个嵌套模块（nacos / nacosimpl）——
+        # 根模块 + 1 个嵌套模块（nacos；nacosimpl 已并回 nacos 作为其子包，
+        # 由 nacos 清单的 pkg: nacosimpl 覆盖）——
         # 嵌套模块是**独立模块**（自己的 go.mod / module 路径 / tag 线），
         # 各自独立成册 ⇒ 各自一次门禁调用（replacement 只允许指向本模块内的符号）。
         run: |
           set -euo pipefail
-          for mod in . nacos nacosimpl; do
+          for mod in . nacos; do
             echo "::notice::检查模块：$mod"
             # --check-compat-doc：api-lifecycle.yaml ↔ docs/api-compat.md 的
             # level/since 一致性同判（本地新判据全模块实测通过后再接入）。

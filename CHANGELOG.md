@@ -1,3 +1,9 @@
+## [nacos/v0.5.0] — 2027-01-02
+
+- BREAKING：registry/nacosimpl 并回 registry/nacos——作为 registry/nacos/nacosimpl 子包（import 路径改为 github.com/oekit/registry/nacos/nacosimpl，包名仍为 nacos，API 与行为逐字不变；旧嵌套模块 registry/nacosimpl 冻结在 v0.3.10 不再发版）（#456）
+
+关联问题单：registry#456。
+
 ## [nacosimpl/v0.3.10] — 2027-01-01
 
 - 依赖地板对齐：registry/nacos v0.4.2 → v0.4.3（同仓嵌套地板随 nacos v0.4.3 后跟版，无 API 变更）

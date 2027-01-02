@@ -1,6 +1,6 @@
 # AGENTS.md — oekit/registry
 
-> 注册发现核心（provider 无关 SPI：Registrar/Discoverer/Subscriber/ConfigStore + 实例模型 + netutil）+ sdbridge + registrymocks——**根仓零第三方依赖**；Nacos 实现与 Nacos 配置源在嵌套模块 registry/nacos（v0.5.0 起隔离；2027-01 起 nacosimpl 并回为 `nacos/nacosimpl` 子包，原独立嵌套模块 registry/nacosimpl 冻结在 v0.3.10——nacos-sdk-go 重依赖隔离在此，实测单独引入即拖 63 个第三方模块，不隔离时只要 SPI 接口的消费方也会被连带拖入）
+> 注册发现核心（provider 无关 SPI：Registrar/Discoverer/Subscriber/ConfigStore + 实例模型 + netutil）+ sdbridge + registrymocks——**根仓零第三方依赖**；Nacos 实现与 Nacos 配置源已拆成嵌套模块 registry/nacos（2027-01-02 起原 registry/nacosimpl 并回为 registry/nacos/nacosimpl 子包，registry#456；nacos-sdk-go 重依赖隔离在此，实测单独引入即拖 63 个第三方模块，不隔离时只要 SPI 接口的消费方也会被连带拖入）
 > 当前版本：`v0.12.4` · module：`github.com/oekit/registry` · org：[oekit = Open Easy Kit](https://oekit.github.io)
 
 ## 本仓包含
